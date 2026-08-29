@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,15 @@ def _fmt_ratio(value: object) -> str:
         return "—"
     try:
         return f"{float(value):.2f}x"
+    except (TypeError, ValueError):
+        return _cell(value)
+
+
+def _fmt_pp(value: object) -> str:
+    if value is None:
+        return "—"
+    try:
+        return f"{float(value):+.2f}个百分点"
     except (TypeError, ValueError):
         return _cell(value)
 
@@ -136,11 +145,56 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         "",
         f"生成时间：{payload['generated_at']}",
         "",
+        f"行情时间：{payload.get('market', {}).get('data_as_of') or '—'}",
+        "",
         "> 数字顶形态仅是对当日最高价的可审计标签，不等同于见顶或交易建议。",
         "",
-        "## 大盘代理ETF",
-        "",
     ]
+    if payload.get("market", {}).get("is_stale"):
+        lines.extend(
+            [
+                "> 注意：本次运行时间与行情交易日不同，报告使用最近一次可获得的行情快照。",
+                "",
+            ]
+        )
+    summary = payload.get("portfolio_summary", {})
+    if summary.get("holding_count"):
+        strongest = "、".join(
+            f"{item.get('name')}（{_fmt_pct(item.get('change_pct'))}）"
+            for item in summary.get("strongest", [])
+        )
+        weakest = "、".join(
+            f"{item.get('name')}（{_fmt_pct(item.get('change_pct'))}）"
+            for item in summary.get("weakest", [])
+        )
+        clusters = "、".join(summary.get("pattern_cluster_sectors", [])) or "无"
+        lines.extend(
+            [
+                "## 组合概览",
+                "",
+                (
+                    f"- 共 {summary.get('holding_count')} 只，取得行情 "
+                    f"{summary.get('quoted_count')} 只；上涨 {summary.get('advancing_count')} 只，"
+                    f"下跌 {summary.get('declining_count')} 只，"
+                    f"平盘 {summary.get('flat_count')} 只。"
+                ),
+                f"- 标的涨跌中位数：{_fmt_pct(summary.get('median_change_pct'))}。",
+                (
+                    f"- 放量 {summary.get('expanded_volume_count')} 只，"
+                    f"缩量 {summary.get('contracted_volume_count')} 只；"
+                    f"相对板块偏离告警 {summary.get('sector_divergence_alert_count')} 只。"
+                ),
+                (
+                    f"- 出现数字高点标签 {summary.get('patterned_holding_count')} 只；"
+                    f"板块级聚集：{clusters}。"
+                ),
+                f"- 相对较强：{strongest or '—'}。",
+                f"- 相对较弱：{weakest or '—'}。",
+                f"- 统计说明：{summary.get('weighting_note')}",
+                "",
+            ]
+        )
+    lines.extend(["## 大盘代理ETF", ""])
     market_rows = [
         [
             item.get("name"),
@@ -163,7 +217,9 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
             continue
         flags = []
         if item.get("sector_divergence_alert"):
-            flags.append("板块偏离较大")
+            relative = item.get("sector_relative_pct")
+            direction = "跑赢" if relative is not None and float(relative) > 0 else "跑输"
+            flags.append(f"{direction}板块 {_fmt_pp(relative)}")
         if item.get("sector_pattern_cluster"):
             flags.append("板块数字顶聚集")
         holding_rows.append(
@@ -277,8 +333,10 @@ class ReportWriter:
         generated_at: datetime,
         markdown: str,
         payload: dict[str, Any],
+        output_date: date | None = None,
     ) -> tuple[Path, Path]:
-        output_dir = self.reports_dir / generated_at.strftime("%Y-%m-%d")
+        report_date = output_date or generated_at.date()
+        output_dir = self.reports_dir / report_date.isoformat()
         output_dir.mkdir(parents=True, exist_ok=True)
         markdown_path = output_dir / f"{slug}.md"
         json_path = output_dir / f"{slug}.json"

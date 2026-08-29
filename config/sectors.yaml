@@ -1,14 +1,18 @@
-# 板块可以使用手工成员，也可以通过 AKShare/东方财富行业名称自动发现。
-# 自动发现失败时依次使用上次成功缓存、手工成员和 configured ETFs。
+# 板块成员采用可审计的手工名单，避免公开板块接口故障拖慢复盘。
+# 如需尝试东方财富自动发现，可补充 eastmoney_board 并启用 auto_discover。
 sectors:
   - id: semiconductor
     name: 半导体
     enabled: true
-    auto_discover: true
+    auto_discover: false
     eastmoney_board: 半导体
-    # 保留一组手工成员作为公开板块接口故障时的兜底，可随时增删。
     members:
+      - sh688825  # 长鑫科技
+      - sz003031  # 中瓷电子
+      - sz002156  # 通富微电
       - sh688981  # 中芯国际
+      - sh688347  # 华虹宏力
+      - sh688041  # 海光信息
       - sz002371  # 北方华创
       - sh603501  # 豪威集团
       - sh688012  # 中微公司
@@ -17,5 +21,72 @@ sectors:
       - sz300661  # 圣邦股份
       - sh688120  # 华海清科
     etfs:
-      - sh512480
-      - sz159995
+      - sh512480  # 半导体ETF国联安
+      - sz159995  # 芯片ETF华夏
+
+  - id: optical_communication
+    name: 光通信
+    enabled: true
+    auto_discover: false
+    members:
+      - sz300308  # 中际旭创
+      - sh600105  # 永鼎股份
+      - sh601869  # 长飞光纤
+      - sz300502  # 新易盛
+      - sz300394  # 天孚通信
+      - sh600487  # 亨通光电
+      - sh600522  # 中天科技
+      - sz002281  # 光迅科技
+      - sh688498  # 源杰科技
+    etfs:
+      - sh515880  # 通信ETF国泰
+      - sh515050  # 通信ETF华夏
+
+  - id: semiconductor_cleanroom
+    name: 半导体洁净工程
+    enabled: true
+    auto_discover: false
+    members:
+      - sh601133  # 柏诚股份
+      - sh603929  # 亚翔集成
+      - sh603163  # 圣晖集成
+    etfs:
+      - sh512480  # 半导体ETF国联安
+      - sz159995  # 芯片ETF华夏
+
+  - id: gaming
+    name: 游戏
+    enabled: true
+    auto_discover: false
+    members:
+      - sh603444  # 吉比特
+      - sz002558  # 巨人网络
+      - sz002517  # 恺英网络
+      - sz002602  # 世纪华通
+      - sz300002  # 神州泰岳
+      - sz300418  # 昆仑万维
+      - sh600633  # 浙数文化
+      - sz002555  # 三七互娱
+      - sz300315  # 掌趣科技
+      - sz002624  # 完美世界
+      - sh603258  # 电魂网络
+      - sz300052  # 中青宝
+    etfs:
+      - sh516010  # 游戏ETF国泰
+
+  - id: shipbuilding
+    name: 船舶制造
+    enabled: true
+    auto_discover: false
+    members:
+      - sh603268  # 松发股份（主营已转为船舶及高端装备）
+      - sh600150  # 中国船舶
+      - sh600685  # 中船防务
+      - sh600482  # 中国动力
+      - sh600072  # 中船科技
+      - sh601890  # 亚星锚链
+      - sh600764  # 中国海防
+      - sz300589  # 江龙船艇
+      - sz300008  # 天海防务
+    etfs:
+      - sh560710  # 船舶ETF富国

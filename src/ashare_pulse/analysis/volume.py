@@ -13,4 +13,4 @@ def classify_volume(
         return "缩量"
     if ratio > expand_above:
         return "放量"
-    return "常量"
+    return "正常"

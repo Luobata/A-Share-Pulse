@@ -139,6 +139,7 @@ class AShareReviewAnalyzer:
         missing = set(normalized_required) - set(quote_map)
         if missing:
             errors.append(f"行情缺失: {', '.join(sorted(missing))}")
+        market_data_as_of = max((quote.quoted_at for quote in quote_map.values()), default=None)
 
         market_symbols = [
             normalize_cn_symbol(item)
@@ -277,11 +278,12 @@ class AShareReviewAnalyzer:
                 if quote.price is not None and holding.cost not in {None, 0}
                 else None
             )
-            divergence = (
-                abs(quote.change_pct - sector_change)
+            sector_relative = (
+                quote.change_pct - sector_change
                 if quote.change_pct is not None and sector_change is not None
                 else None
             )
+            divergence = abs(sector_relative) if sector_relative is not None else None
             holding_rows.append(
                 {
                     "symbol": quote.symbol,
@@ -300,6 +302,7 @@ class AShareReviewAnalyzer:
                     "cost_return_pct": cost_return_pct,
                     "sector_change_pct": sector_change,
                     "sector_alignment": _alignment(quote.change_pct, sector_change, flat_change),
+                    "sector_relative_pct": sector_relative,
                     "sector_divergence_pct": divergence,
                     "sector_divergence_alert": (
                         divergence is not None and divergence >= divergence_pct
@@ -314,6 +317,51 @@ class AShareReviewAnalyzer:
                 }
             )
 
+        valid_holdings = [item for item in holding_rows if not item.get("error")]
+        comparable_holdings = [
+            item for item in valid_holdings if item.get("change_pct") is not None
+        ]
+        ordered_by_change = sorted(comparable_holdings, key=lambda item: float(item["change_pct"]))
+        holding_change_values = [float(item["change_pct"]) for item in comparable_holdings]
+        portfolio_summary = {
+            "holding_count": len(holding_rows),
+            "quoted_count": len(valid_holdings),
+            "advancing_count": sum(value > 0 for value in holding_change_values),
+            "declining_count": sum(value < 0 for value in holding_change_values),
+            "flat_count": sum(value == 0 for value in holding_change_values),
+            "median_change_pct": _median(holding_change_values),
+            "expanded_volume_count": sum(
+                item.get("volume_state") == "放量" for item in valid_holdings
+            ),
+            "contracted_volume_count": sum(
+                item.get("volume_state") == "缩量" for item in valid_holdings
+            ),
+            "sector_divergence_alert_count": sum(
+                bool(item.get("sector_divergence_alert")) for item in valid_holdings
+            ),
+            "patterned_holding_count": sum(bool(item.get("patterns")) for item in valid_holdings),
+            "pattern_cluster_sectors": [
+                item["name"] for item in sector_rows if item.get("pattern_cluster")
+            ],
+            "strongest": [
+                {
+                    "symbol": item["symbol"],
+                    "name": item["name"],
+                    "change_pct": item["change_pct"],
+                }
+                for item in reversed(ordered_by_change[-3:])
+            ],
+            "weakest": [
+                {
+                    "symbol": item["symbol"],
+                    "name": item["name"],
+                    "change_pct": item["change_pct"],
+                }
+                for item in ordered_by_change[:3]
+            ],
+            "weighting_note": "未配置持仓数量时，涨跌统计按标的数量计算，不代表账户收益率。",
+        }
+
         payload = {
             "job": phase,
             "generated_at": generated_at.isoformat(),
@@ -323,9 +371,14 @@ class AShareReviewAnalyzer:
                 "alignment": "比较涨跌方向与涨跌幅差异。",
             },
             "market": {
+                "data_as_of": market_data_as_of.isoformat() if market_data_as_of else None,
+                "is_stale": (
+                    market_data_as_of.date() != generated_at.date() if market_data_as_of else None
+                ),
                 "change_pct_median": market_change,
                 "etfs": [item.to_dict() for item in market_quotes],
             },
+            "portfolio_summary": portfolio_summary,
             "holdings": holding_rows,
             "sectors": sector_rows,
             "errors": errors,

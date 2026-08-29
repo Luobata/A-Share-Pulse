@@ -1,0 +1,41 @@
+from datetime import date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from ashare_pulse.reports import ReportWriter, render_a_share_report
+
+
+def test_report_writer_can_archive_by_market_session_date(tmp_path: Path) -> None:
+    generated_at = datetime(2026, 8, 30, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    markdown_path, json_path = ReportWriter(tmp_path).write(
+        slug="1630-close",
+        generated_at=generated_at,
+        markdown="# report",
+        payload={"generated_at": generated_at.isoformat()},
+        output_date=date(2026, 8, 28),
+    )
+
+    assert markdown_path.parent.name == "2026-08-28"
+    assert json_path.exists()
+
+
+def test_a_share_report_marks_stale_market_snapshot() -> None:
+    payload = {
+        "job": "close",
+        "generated_at": "2026-08-30T09:00:00+08:00",
+        "market": {
+            "data_as_of": "2026-08-28T16:15:00+08:00",
+            "is_stale": True,
+            "etfs": [],
+        },
+        "portfolio_summary": {},
+        "holdings": [],
+        "sectors": [],
+        "errors": [],
+        "methodology": {"volume": "v", "patterns": "p", "alignment": "a"},
+    }
+
+    report = render_a_share_report(payload)
+
+    assert "行情时间：2026-08-28T16:15:00+08:00" in report
+    assert "运行时间与行情交易日不同" in report

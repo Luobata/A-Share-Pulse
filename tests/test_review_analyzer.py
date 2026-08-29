@@ -115,9 +115,14 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     )
 
     assert len(captured) == len(quotes)
+    assert payload["market"]["data_as_of"].startswith("2026-08-28T14:00:00")
+    assert payload["market"]["is_stale"] is False
+    assert payload["portfolio_summary"]["holding_count"] == 1
+    assert payload["portfolio_summary"]["declining_count"] == 1
     holding = payload["holdings"][0]
     assert holding["volume_state"] == "缩量"
     assert holding["sector_alignment"] == "背离"
+    assert holding["sector_relative_pct"] == -2.0
     assert holding["etf_alignment"] == "背离"
     assert holding["patterns"][0]["label"] == "对子顶"
     sector = payload["sectors"][0]

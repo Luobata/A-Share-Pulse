@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -98,11 +98,19 @@ class PulseJobs:
                     payload, quotes = analyzer.run(phase, started_at)
                 markdown = render_a_share_report(payload)
                 slug = "1400-intraday" if phase == "intraday" else "1630-close"
+                market_data_as_of = payload.get("market", {}).get("data_as_of")
+                output_date = started_at.date()
+                if market_data_as_of:
+                    try:
+                        output_date = date.fromisoformat(str(market_data_as_of)[:10])
+                    except ValueError:
+                        pass
                 report_path, _ = self.writer.write(
                     slug=slug,
                     generated_at=started_at,
                     markdown=markdown,
                     payload=payload,
+                    output_date=output_date,
                 )
                 repository.save_quotes(run_id, phase, started_at, quotes)
                 repository.finish_job(

@@ -40,4 +40,4 @@ def test_tencent_us_metrics_use_vendor_volume_ratio() -> None:
     assert metric.change_pct == -0.65
     assert metric.volume == 34_105_374
     assert metric.volume_ratio == 1.19
-    assert metric.volume_state == "常量"
+    assert metric.volume_state == "正常"

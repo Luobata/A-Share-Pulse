@@ -50,6 +50,8 @@ uv run ashare-pulse run close
 uv run ashare-pulse run intraday --force
 ```
 
+补跑时报告会同时显示“生成时间”和“行情时间”，并按行情快照所属交易日归档，避免把周五收盘数据误记到周末目录。
+
 报告默认生成在：
 
 ```text
