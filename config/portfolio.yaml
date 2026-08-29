@@ -1,0 +1,13 @@
+# 持仓可随时修改。symbol 推荐使用 sh/sz/bj 前缀，成本与数量均可省略。
+holdings: []
+
+# 示例：
+# holdings:
+#   - symbol: sh600519
+#     name: 贵州茅台
+#     cost: 1500.00
+#     shares: 100
+#     sectors:
+#       - baijiu
+#     related_etfs:
+#       - sh512690

@@ -1,0 +1,11 @@
+services:
+  scheduler:
+    build: .
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PULSE_CONFIG_DIR: /app/config
+      PULSE_DATA_DIR: /app/data
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data

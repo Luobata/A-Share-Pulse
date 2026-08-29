@@ -1,0 +1,21 @@
+# 板块可以使用手工成员，也可以通过 AKShare/东方财富行业名称自动发现。
+# 自动发现失败时依次使用上次成功缓存、手工成员和 configured ETFs。
+sectors:
+  - id: semiconductor
+    name: 半导体
+    enabled: true
+    auto_discover: true
+    eastmoney_board: 半导体
+    # 保留一组手工成员作为公开板块接口故障时的兜底，可随时增删。
+    members:
+      - sh688981  # 中芯国际
+      - sz002371  # 北方华创
+      - sh603501  # 豪威集团
+      - sh688012  # 中微公司
+      - sz300782  # 卓胜微
+      - sh688008  # 澜起科技
+      - sz300661  # 圣邦股份
+      - sh688120  # 华海清科
+    etfs:
+      - sh512480
+      - sz159995

@@ -1,0 +1,59 @@
+from pathlib import Path
+
+import pytest
+
+from ashare_pulse.config import ConfigError, load_config
+
+
+def _write_config(root: Path, sector_reference: str = "technology") -> Path:
+    config = root / "config"
+    config.mkdir()
+    (config / "settings.yaml").write_text(
+        "timezone: Asia/Shanghai\ndata_dir: runtime-data\n", encoding="utf-8"
+    )
+    (config / "portfolio.yaml").write_text(
+        f"""
+holdings:
+  - symbol: sh600519
+    cost: 1000
+    sectors: [{sector_reference}]
+    related_etfs: [sh510300]
+""",
+        encoding="utf-8",
+    )
+    (config / "sectors.yaml").write_text(
+        """
+sectors:
+  - id: technology
+    name: 科技
+    enabled: true
+    members: [sh688981]
+    etfs: [sh512480]
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+def test_load_config_resolves_paths_and_relations(tmp_path: Path) -> None:
+    config = load_config(_write_config(tmp_path))
+    assert config.data_dir == (tmp_path / "runtime-data").resolve()
+    assert config.holdings[0].symbol == "sh600519"
+    assert config.holdings[0].sectors == ("technology",)
+    assert config.sector_map()["technology"].members == ("sh688981",)
+
+
+def test_unknown_sector_reference_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="不存在的板块"):
+        load_config(_write_config(tmp_path, sector_reference="missing"))
+
+
+def test_local_portfolio_overrides_tracked_template(tmp_path: Path) -> None:
+    config_dir = _write_config(tmp_path)
+    (config_dir / "portfolio.local.yaml").write_text(
+        "holdings: [{symbol: sz000001, sectors: [technology]}]\n", encoding="utf-8"
+    )
+
+    config = load_config(config_dir)
+
+    assert [item.symbol for item in config.holdings] == ["sz000001"]

@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+htmlcov/
+
+# Runtime state is intentionally local.
+data/
+logs/
+
+# Local holdings can contain sensitive position and cost information.
+config/portfolio.local.yaml

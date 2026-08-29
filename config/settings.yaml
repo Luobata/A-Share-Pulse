@@ -1,0 +1,73 @@
+timezone: Asia/Shanghai
+data_dir: data
+
+scheduler:
+  morning:
+    time: "09:00"
+    days: "mon-sun"
+  intraday:
+    time: "14:00"
+    days: "mon-fri"
+  close:
+    time: "16:30"
+    days: "mon-fri"
+  misfire_grace_seconds: 3600
+
+analysis:
+  volume:
+    lookback_days: 20
+    shrink_below: 0.80
+    expand_above: 1.20
+  patterns:
+    price_decimals_stock: 2
+    price_decimals_etf: 3
+    enabled_types:
+      - pair_top
+      - leopard_top
+      - round_top
+      - sequence_top
+    custom_regex: []
+    # Example:
+    # custom_regex:
+    #   - name: custom_xx_top
+    #     regex: "^(\\d)(\\d)\\1\\2$"
+  alignment:
+    flat_change_pct: 0.15
+    divergence_pct: 1.50
+  pattern_cluster:
+    minimum_count: 3
+    minimum_ratio: 0.15
+
+a_share:
+  market_etfs:
+    - sh510300  # 沪深300ETF
+    - sh510500  # 中证500ETF
+    - sz159915  # 创业板ETF
+  quote_batch_size: 60
+
+us_overnight:
+  benchmarks:
+    - symbol: "^GSPC"
+      name: 标普500
+    - symbol: "^IXIC"
+      name: 纳斯达克综合
+    - symbol: "^DJI"
+      name: 道琼斯工业
+    - symbol: IWM
+      name: 罗素2000ETF
+  groups:
+    - id: technology
+      name: 科技板块
+      symbols:
+        - symbol: QQQ
+          name: 纳斯达克100ETF
+        - symbol: XLK
+          name: 美国科技ETF
+        - symbol: SMH
+          name: 半导体ETF
+        - symbol: SOXX
+          name: 费城半导体ETF
+  news_queries:
+    - "US stock market overnight when:1d"
+    - "Nasdaq technology semiconductor stocks when:1d"
+  max_news_per_query: 5
