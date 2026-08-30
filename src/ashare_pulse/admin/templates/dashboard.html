@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block content %}
+  {% if latest %}
+    <section class="hero-grid reveal">
+      <article class="session-hero">
+        <div class="hero-kicker">
+          <span>LATEST SESSION</span>
+          <span class="status-chip {{ 'has-warning' if latest.warning_count else 'is-ready' }}">
+            {{ latest.warning_count ~ ' 条提示' if latest.warning_count else '归档完成' }}
+          </span>
+        </div>
+        <div class="date-lockup">
+          <span>{{ latest.date[0:4] }}</span>
+          <strong>{{ latest.date[5:7] }}<i>/</i>{{ latest.date[8:10] }}</strong>
+          <em>{{ latest.weekday }}</em>
+        </div>
+        <div class="hero-summary">
+          <p>三个固定观察窗被收拢到同一个交易日账簿中，保留原始报告与结构化 JSON。</p>
+          <a class="text-link" href="/reviews/{{ latest.date }}">打开当日合辑 <span>↗</span></a>
+        </div>
+      </article>
+
+      <aside class="pulse-meter" style="--completion: {{ latest.completion_pct }}deg">
+        <div class="meter-ring" style="--progress: {{ latest.completion_pct * 3.6 }}deg">
+          <div><strong>{{ latest.report_count }}</strong><span>/ 3 节点</span></div>
+        </div>
+        <dl>
+          <div><dt>覆盖率</dt><dd>{{ latest.completion_pct }}%</dd></div>
+          <div><dt>关注标的</dt><dd>{{ watchlist | length }}</dd></div>
+          <div><dt>标签体系</dt><dd>{{ tags | length }}</dd></div>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="node-strip reveal delay-1" aria-label="最新复盘节点">
+      {% for node in latest.nodes %}
+        <a class="node-card {{ 'is-missing' if not node.exists else '' }}" href="/reviews/{{ latest.date }}#{{ node.key }}">
+          <div class="node-time">{{ node.time }}</div>
+          <div class="node-line"><i></i></div>
+          <div class="node-copy">
+            <span>{{ node.eyebrow }}</span>
+            <strong>{{ node.title }}</strong>
+            <small>
+              {% if node.exists %}
+                {{ '有 ' ~ node.warning_count ~ ' 条数据提示' if node.warning_count else '报告与数据均已归档' }}
+              {% else %}
+                尚无该节点报告
+              {% endif %}
+            </small>
+          </div>
+          <b>{{ 'OPEN' if node.exists else 'WAIT' }}</b>
+        </a>
+      {% endfor %}
+    </section>
+  {% else %}
+    <section class="empty-ledger reveal">
+      <span>NO ARCHIVE / 000</span>
+      <h2>第一份复盘尚未入库</h2>
+      <p>执行任一复盘任务后，这里会自动出现按日期聚合的研究账簿。</p>
+      <code>uv run ashare-pulse run close --force</code>
+    </section>
+  {% endif %}
+
+  <section class="dashboard-columns reveal delay-2">
+    <div class="ledger-panel">
+      <div class="panel-heading">
+        <div><span>ARCHIVE LEDGER</span><h2>最近复盘</h2></div>
+        <a href="/reviews">查看全部</a>
+      </div>
+      <div class="ledger-list">
+        {% for day in days %}
+          <a href="/reviews/{{ day.date }}" class="ledger-row">
+            <time>{{ day.date }}</time>
+            <span>{{ day.weekday }}</span>
+            <div class="mini-nodes" aria-label="完成节点">
+              {% for node in day.nodes %}<i class="{{ node.status }}" title="{{ node.time }} {{ node.title }}"></i>{% endfor %}
+            </div>
+            <strong class="{{ day.market_change_pct | number_class }}">{{ day.market_change_pct | pct }}</strong>
+            <em>{{ day.sentiment_label or '—' }}</em>
+            <b>↗</b>
+          </a>
+        {% else %}
+          <p class="panel-empty">暂无历史复盘。</p>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="signal-panel">
+      <div class="panel-heading">
+        <div><span>RESEARCH UNIVERSE</span><h2>研究对象</h2></div>
+        <a href="/watchlist">管理</a>
+      </div>
+      <div class="universe-numbers">
+        <div><strong>{{ holdings | length }}</strong><span>持仓</span></div>
+        <div><strong>{{ watchlist | length }}</strong><span>关注</span></div>
+        <div><strong>{{ tags | length }}</strong><span>启用标签</span></div>
+      </div>
+      <div class="tag-constellation">
+        {% for tag in tags[:8] %}
+          <a href="/tags" style="--weight: {{ [tag.member_count, 12] | min }}">
+            <span>{{ tag.name }}</span><small>{{ tag.member_count }}</small>
+          </a>
+        {% else %}
+          <p class="panel-empty">建立标签后，研究对象会在这里形成自己的坐标系。</p>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+{% endblock %}

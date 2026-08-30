@@ -9,3 +9,23 @@ services:
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
+
+  dashboard:
+    build: .
+    restart: unless-stopped
+    command: ["ashare-pulse", "web", "--host", "0.0.0.0", "--port", "8787"]
+    environment:
+      TZ: Asia/Shanghai
+      PULSE_CONFIG_DIR: /app/config
+      PULSE_DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # 后台需要写入被 Git 忽略的 watchlist.local.yaml / tags.local.yaml。
+      - ./config:/app/config
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b1114">
+    <title>{{ page_title }} · A-Share Pulse</title>
+    <link rel="icon" href="{{ url_for('static', path='/favicon.svg') }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}">
+  </head>
+  <body>
+    <div class="page-noise" aria-hidden="true"></div>
+    <aside class="side-rail">
+      <a class="brand" href="/" aria-label="A-Share Pulse 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i>
+        </span>
+        <span>
+          <strong>A-SHARE</strong>
+          <em>PULSE / 个人研究台</em>
+        </span>
+      </a>
+
+      <nav class="primary-nav" aria-label="主导航">
+        <a href="/" class="{{ 'is-active' if active == 'dashboard' else '' }}">
+          <span class="nav-index">01</span><span>研究总览</span>
+        </a>
+        <a href="/reviews" class="{{ 'is-active' if active == 'reviews' else '' }}">
+          <span class="nav-index">02</span><span>历史复盘</span>
+        </a>
+        <a href="/watchlist" class="{{ 'is-active' if active == 'watchlist' else '' }}">
+          <span class="nav-index">03</span><span>关注与持仓</span>
+        </a>
+        <a href="/tags" class="{{ 'is-active' if active == 'tags' else '' }}">
+          <span class="nav-index">04</span><span>标签体系</span>
+        </a>
+      </nav>
+
+      <div class="rail-meta">
+        <span class="live-dot"></span>
+        <div>
+          <strong>LOCAL ARCHIVE</strong>
+          <small>SOP {{ sop_version }} · {{ timezone }}</small>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-stage">
+      <header class="top-strip">
+        <div>
+          <span class="section-code">PULSE / {{ active | upper }}</span>
+          <h1>{{ page_title }}</h1>
+        </div>
+        <div class="clock-block">
+          <span id="live-date">LOCAL SESSION</span>
+          <strong id="live-clock">--:--:--</strong>
+        </div>
+      </header>
+
+      {% block content %}{% endblock %}
+    </main>
+
+    <div class="toast" id="app-toast" role="status" aria-live="polite"></div>
+    <script src="{{ url_for('static', path='/app.js') }}" defer></script>
+  </body>
+</html>

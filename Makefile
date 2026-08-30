@@ -1,4 +1,4 @@
-.PHONY: install test lint doctor morning intraday close scheduler
+.PHONY: install test lint doctor morning intraday close scheduler web
 
 install:
 	uv sync --extra dev
@@ -23,3 +23,6 @@ close:
 
 scheduler:
 	uv run ashare-pulse scheduler
+
+web:
+	uv run ashare-pulse web

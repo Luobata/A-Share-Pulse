@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="management-head reveal">
+    <div><span class="overline">TAXONOMY / MANY-TO-MANY</span><h2>标签不是结论，<br>是可审计的比较集合。</h2></div>
+    <button class="button accent" data-dialog-open="tag-dialog">＋ 新建标签</button>
+  </section>
+
+  <section class="taxonomy-note reveal delay-1">
+    <span>规则</span>
+    <p>公共基线的修改会以本地增量覆盖保存；私人标签只存在于当前设备。成员变化将在下一次复盘时自动重建 <code>tag_peer</code> 关联。</p>
+  </section>
+
+  <section class="tag-grid reveal delay-2">
+    {% for tag in tags %}
+      <article class="tag-card {{ '' if tag.enabled else 'is-disabled' }}">
+        <header><span>{{ "%02d" | format(loop.index) }}</span><em>{{ tag.category | upper }}</em><i class="{{ 'active' if tag.enabled else '' }}"></i></header>
+        <h2>{{ tag.name }}</h2>
+        <code>#{{ tag.id }}</code>
+        <p>{{ tag.description or '暂无标签说明。' }}</p>
+        <dl>
+          <div><dt>证券成员</dt><dd>{{ tag.member_count }}</dd></div>
+          <div><dt>关注标的</dt><dd>{{ watch_counts.get(tag.id, 0) }}</dd></div>
+          <div><dt>来源</dt><dd>{{ tag.origin }}</dd></div>
+        </dl>
+        <div class="member-preview">
+          {% for member in tag.members[:6] %}<span>{{ member }}</span>{% endfor %}
+          {% if tag.member_count > 6 %}<span>+{{ tag.member_count - 6 }}</span>{% endif %}
+        </div>
+        <footer>
+          <button data-tag-edit data-item='{{ tag | tojson }}'>编辑</button>
+          <button class="danger" data-tag-delete="{{ tag.id }}" data-name="{{ tag.name }}">{{ '停用' if tag.origin == '公共基线' else '删除' }}</button>
+        </footer>
+      </article>
+    {% else %}
+      <div class="empty-ledger compact"><h2>还没有标签</h2><p>创建第一个研究标签，开始组织关注标的。</p></div>
+    {% endfor %}
+  </section>
+
+  <dialog id="tag-dialog" class="edit-dialog wide">
+    <form id="tag-form">
+      <input type="hidden" name="editing_id">
+      <header><div><span>TAG DEFINITION</span><h2>新建标签</h2></div><button type="button" data-dialog-close>×</button></header>
+      <div class="form-grid">
+        <label><span>标签 ID</span><input name="id" required placeholder="例如 game_content"><small>小写字母、数字、_ 或 -</small></label>
+        <label><span>显示名称</span><input name="name" required placeholder="例如 游戏内容"></label>
+        <label><span>分类</span><select name="category"><option value="concept">概念</option><option value="industry">行业</option><option value="product">产品</option><option value="feature">特征</option><option value="personal">个人</option></select></label>
+        <label><span>证据来源</span><input name="source" value="personal_admin" placeholder="annual_report / manual"></label>
+      </div>
+      <label class="full-field"><span>标签说明</span><textarea name="description" rows="3" placeholder="定义边界、纳入与排除条件……"></textarea></label>
+      <label class="full-field"><span>证券成员</span><textarea name="members" rows="5" placeholder="每行一个代码，或使用逗号分隔"></textarea><small>保存后会直接影响同标签关联和标签板块情绪统计。</small></label>
+      <label class="switch-field"><input type="checkbox" name="enabled" checked><span><i></i>启用标签</span></label>
+      <footer><button type="button" class="button ghost" data-dialog-close>取消</button><button class="button accent" type="submit">保存标签</button></footer>
+    </form>
+  </dialog>
+{% endblock %}

@@ -35,6 +35,10 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("show-schedule", help="显示下次计划执行时间")
     subparsers.add_parser("doctor", help="验证配置、交易日历和核心数据接口")
 
+    web_parser = subparsers.add_parser("web", help="启动个人复盘后台")
+    web_parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认仅本机访问")
+    web_parser.add_argument("--port", default=8787, type=int, help="监听端口，默认 8787")
+
     history_parser = subparsers.add_parser("history", help="下载股票或ETF历史行情")
     history_parser.add_argument("symbols", nargs="+", help="例如 sh600519 sh510300")
     history_parser.add_argument(
@@ -97,6 +101,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "doctor":
             return _run_doctor(args.config_dir)
+        if args.command == "web":
+            import uvicorn
+
+            from ashare_pulse.admin.app import create_app
+
+            uvicorn.run(
+                create_app(args.config_dir),
+                host=args.host,
+                port=args.port,
+                log_level="debug" if args.verbose else "info",
+            )
+            return 0
         config = load_config(args.config_dir)
         if args.command == "scheduler":
             run_scheduler(config)

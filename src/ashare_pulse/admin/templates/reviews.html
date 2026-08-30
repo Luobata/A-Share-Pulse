@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="archive-head reveal">
+    <div>
+      <span class="overline">DAILY RESEARCH ARCHIVE</span>
+      <h2>每个交易日，<br>都是一条完整证据链。</h2>
+    </div>
+    <form class="archive-search" action="/reviews" method="get">
+      <label for="archive-query">定位日期</label>
+      <div><input id="archive-query" name="q" value="{{ query }}" placeholder="2026-08"><button>检索</button></div>
+    </form>
+  </section>
+
+  <section class="archive-table reveal delay-1">
+    <div class="archive-table-head">
+      <span>交易日</span><span>观察节点</span><span>大盘代理</span><span>情绪</span><span>状态</span><span></span>
+    </div>
+    {% for day in days %}
+      <a class="archive-entry" href="/reviews/{{ day.date }}">
+        <div class="archive-date"><strong>{{ day.date[8:10] }}</strong><span>{{ day.date[0:7] }}<small>{{ day.weekday }}</small></span></div>
+        <div class="archive-node-list">
+          {% for node in day.nodes %}
+            <span class="{{ node.status }}"><i></i>{{ node.time }}</span>
+          {% endfor %}
+        </div>
+        <div class="archive-market {{ day.market_change_pct | number_class }}">{{ day.market_change_pct | pct }}</div>
+        <div class="archive-sentiment"><strong>{{ day.sentiment_label or '未计算' }}</strong><small>{{ day.sentiment_score if day.sentiment_score is not none else '—' }}</small></div>
+        <div class="archive-state">
+          <i class="progress-bar"><b style="width: {{ day.completion_pct }}%"></b></i>
+          <span>{{ day.report_count }}/3 · {{ day.warning_count }} 提示</span>
+        </div>
+        <b class="entry-arrow">↗</b>
+      </a>
+    {% else %}
+      <div class="empty-ledger compact"><h2>没有匹配的复盘</h2><p>更换日期关键词，或先运行一次定时任务。</p></div>
+    {% endfor %}
+  </section>
+{% endblock %}

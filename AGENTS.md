@@ -128,11 +128,15 @@ uv run pytest
 ```
 
 - 涉及真实接口时，再执行 `uv run ashare-pulse doctor` 和相应任务回归。
+- 个人后台默认只能监听 `127.0.0.1`；项目没有用户认证，未经额外认证和 HTTPS 保护不得直接暴露到公网。
+- 后台按日期读取 `data/reports/YYYY-MM-DD` 的原始 Markdown/JSON，不复制或改写指标结果；合辑只是展示层聚合。
+- 后台管理的关注列表写入 `config/watchlist.local.yaml`。关注标签同步进入 `tags.local.yaml`，下一次复盘才生效；不得在页面上伪装为已经完成的历史回算。
 
 ## 隐私与提交
 
 - `config/portfolio.local.yaml` 包含私人持仓、成本和数量，不得提交。
 - `config/relationships.local.yaml` 包含私人关联标注，不得提交。
 - `config/tags.local.yaml` 包含私人标签增补或纠错，不得提交。
+- `config/watchlist.local.yaml` 包含私人关注列表和研究备注，不得提交。
 - `data/` 下的数据库、缓存和报告不得提交。
 - 提交前检查暂存文件，确认没有把真实持仓或生成报告带入 Git。

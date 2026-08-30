@@ -17,3 +17,4 @@ logs/
 config/portfolio.local.yaml
 config/relationships.local.yaml
 config/tags.local.yaml
+config/watchlist.local.yaml

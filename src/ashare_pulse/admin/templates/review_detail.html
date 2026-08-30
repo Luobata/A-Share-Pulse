@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="detail-head reveal">
+    <div class="detail-date">
+      <span>{{ day.date[0:4] }}</span>
+      <strong>{{ day.date[5:7] }}.{{ day.date[8:10] }}</strong>
+      <em>{{ day.weekday }}</em>
+    </div>
+    <div class="detail-intro">
+      <span class="overline">INTEGRATED DAILY REVIEW</span>
+      <h2>当日复盘合辑</h2>
+      <p>{{ day.report_count }} 个观察节点，{{ day.warning_count }} 条数据提示。原始节点报告按时间顺序完整保留。</p>
+    </div>
+    <div class="detail-actions">
+      <a class="button ghost" href="/reviews/{{ day.date }}/combined.md">导出 Markdown</a>
+      <div class="date-nav">
+        {% if older_day %}<a href="/reviews/{{ older_day.date }}">← 前一日</a>{% endif %}
+        {% if newer_day %}<a href="/reviews/{{ newer_day.date }}">后一日 →</a>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <nav class="report-filter reveal delay-1" aria-label="报告筛选">
+    <button class="is-active" data-report-filter="all">全部节点</button>
+    {% for node in day.nodes %}
+      <button data-report-filter="{{ node.key }}" {{ 'disabled' if not node.exists else '' }}>
+        <span>{{ node.time }}</span>{{ node.title }}<i class="{{ node.status }}"></i>
+      </button>
+    {% endfor %}
+  </nav>
+
+  <section class="report-timeline reveal delay-2">
+    {% for node in day.nodes %}
+      <article id="{{ node.key }}" class="report-node {{ 'is-missing' if not node.exists else '' }}" data-report-node="{{ node.key }}">
+        <aside class="report-stamp">
+          <time>{{ node.time }}</time><span>{{ node.eyebrow }}</span><i></i>
+        </aside>
+        <div class="report-sheet">
+          <header>
+            <div><span>NODE {{ loop.index | string }} / 03</span><h2>{{ node.title }}</h2></div>
+            <div class="sheet-meta">
+              {% if node.exists %}
+                <span class="status-chip {{ 'has-warning' if node.warning_count else 'is-ready' }}">
+                  {{ node.warning_count ~ ' 条提示' if node.warning_count else '已归档' }}
+                </span>
+              {% else %}
+                <span class="status-chip">无报告</span>
+              {% endif %}
+            </div>
+          </header>
+          {% if node.markdown_html %}
+            <div class="markdown-body">{{ node.markdown_html | safe }}</div>
+          {% else %}
+            <div class="missing-report"><span>EMPTY NODE</span><h3>该时点没有可用报告</h3><p>可能是非交易日、任务未执行或历史数据尚未补齐。</p></div>
+          {% endif %}
+        </div>
+      </article>
+    {% endfor %}
+  </section>
+{% endblock %}
