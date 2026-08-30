@@ -37,6 +37,8 @@ class PulseRepository:
                 change_pct DOUBLE,
                 volume_ratio DOUBLE,
                 turnover_rate DOUBLE,
+                upper_limit DOUBLE,
+                lower_limit DOUBLE,
                 source VARCHAR
             );
 
@@ -66,6 +68,12 @@ class PulseRepository:
                 metadata_json VARCHAR
             );
             """
+        )
+        self.connection.execute(
+            "ALTER TABLE quote_snapshots ADD COLUMN IF NOT EXISTS upper_limit DOUBLE"
+        )
+        self.connection.execute(
+            "ALTER TABLE quote_snapshots ADD COLUMN IF NOT EXISTS lower_limit DOUBLE"
         )
 
     def start_job(self, run_id: str, job_name: str, started_at: datetime) -> None:
@@ -129,6 +137,8 @@ class PulseRepository:
                 quote.change_pct,
                 quote.volume_ratio,
                 quote.turnover_rate,
+                quote.upper_limit,
+                quote.lower_limit,
                 quote.source,
             )
             for quote in quotes
@@ -137,9 +147,11 @@ class PulseRepository:
             return
         self.connection.executemany(
             """
-            INSERT INTO quote_snapshots VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            )
+            INSERT INTO quote_snapshots(
+                run_id, phase, captured_at, quoted_at, symbol, name, asset_type,
+                price, previous_close, open, high, low, volume, amount_cny,
+                change_pct, volume_ratio, turnover_rate, upper_limit, lower_limit, source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )

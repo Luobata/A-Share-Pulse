@@ -252,44 +252,68 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         lines.append("尚未配置持仓，请编辑 `config/portfolio.local.yaml`。")
 
     if payload.get("holdings"):
-        lines.extend(["", "## 关联标的自动标签", ""])
+        lines.extend(["", "## 独立标签与关联标的", ""])
         relationship_rows = []
         for item in payload.get("holdings", []):
             counts = item.get("relationship_type_counts", {})
+            tag_names = "、".join(tag.get("name", "") for tag in item.get("asset_tags", [])) or "—"
             relationship_rows.append(
                 [
                     item.get("name"),
+                    tag_names,
                     counts.get("sector_peer", 0),
+                    counts.get("tag_peer", 0),
                     counts.get("sector_etf", 0),
                     sum(
                         value
                         for key, value in counts.items()
-                        if key not in {"sector_peer", "sector_etf"}
+                        if key not in {"sector_peer", "tag_peer", "sector_etf"}
                     ),
                 ]
             )
         lines.extend(
             _markdown_table(
-                ["持仓", "同板块标的", "板块ETF", "人工/其他关系"],
+                ["持仓", "证券标签", "同板块标的", "同标签标的", "板块ETF", "人工/其他关系"],
                 relationship_rows,
             )
         )
         lines.extend(
             [
                 "",
-                "系统关系每次运行自动重建；人工关系和标签可在 "
-                "`config/relationships.local.yaml` 中维护。",
+                "同标签成员自动形成 `tag_peer` 关联标的；标签可在 `config/tags.local.yaml` "
+                "增删，人工关系可在 `config/relationships.local.yaml` 维护。",
             ]
         )
 
     intraday_analysis = payload.get("intraday_analysis", {})
     if intraday_analysis.get("enabled"):
+        lines.extend(["", "## 当日动作归因", ""])
+        action_rows = [
+            [
+                item.get("name"),
+                "是" if item.get("daily_rise") else "否",
+                item.get("rapid_rise_count", 0),
+                "是" if item.get("touched_limit_up") else "否",
+                item.get("limit_status"),
+                item.get("limit_break_count", 0),
+                item.get("limit_reseal_count", 0),
+            ]
+            for item in intraday_analysis.get("holding_actions", [])
+        ]
+        lines.extend(
+            _markdown_table(
+                ["持仓", "当日上涨", "快速拉升", "触及涨停", "涨停状态", "炸板", "回封"],
+                action_rows,
+            )
+        )
         lines.extend(["", "## 日内事件与领先响应", ""])
         definitions = intraday_analysis.get("definitions", {})
         if definitions:
             lines.extend(
                 [
+                    f"- 当日上涨：{definitions.get('daily_rise')}。",
                     f"- 快速拉升：{definitions.get('rapid_rise')}。",
+                    f"- 涨停/炸板：{definitions.get('limit_actions')}。",
                     f"- 反转：{definitions.get('reversal')}。",
                     f"- 相似曲线：{definitions.get('similarity')}。",
                     "",
@@ -312,6 +336,11 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                     (
                         f"{response.get('name')}"
                         + (
+                            f"/{response.get('matching_event', {}).get('label')}"
+                            if response.get("matching_event")
+                            else ""
+                        )
+                        + (
                             f"({float(response['lag_minutes']):+g}分钟)"
                             if response.get("lag_minutes") is not None
                             else f"(相关{float(response['correlation']):.2f})"
@@ -320,6 +349,9 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                     for response in related[:4]
                 )
                 or "无匹配"
+            )
+            leader_text = "、".join(
+                f"{candidate.get('name')}/{candidate.get('event_label')}" for candidate in leaders
             )
             event_rows.append(
                 [
@@ -337,7 +369,7 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                         else "基线不足"
                     ),
                     (
-                        f"{'、'.join(str(candidate.get('name')) for candidate in leaders)}"
+                        leader_text
                         + (
                             "（并列最先）"
                             if item.get("joint_leader")
@@ -355,7 +387,66 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         )
         if not event_rows:
             lines.append("")
-            lines.append("当前配置阈值下，持仓未触发快速拉升或反转事件。")
+            lines.append("当前配置阈值下，持仓未触发上涨、快速拉升、涨停或反转事件。")
+
+    daily_similarity = payload.get("daily_curve_similarity", {})
+    if daily_similarity.get("enabled"):
+        requested_cutoff = daily_similarity.get("requested_cutoff")
+        actual_cutoff = daily_similarity.get("as_of_date")
+        cutoff_text = f"数据实际截至：{actual_cutoff or '—'}"
+        if requested_cutoff and requested_cutoff != actual_cutoff:
+            cutoff_text += f"（请求截止 {requested_cutoff}，已自动回落到最近交易日）"
+        cutoff_text += "。"
+        lines.extend(
+            [
+                "",
+                "## 日K分段曲线相似与先后",
+                "",
+                cutoff_text,
+                "",
+                f"口径：{daily_similarity.get('methodology') or '—'}。",
+                "",
+            ]
+        )
+        daily_match_rows = []
+        for holding in daily_similarity.get("holdings", []):
+            for match in holding.get("matches", []):
+                if match.get("order") == "holding_leads":
+                    order = f"{holding.get('name')}领先{match.get('lead_sessions')}日"
+                elif match.get("order") == "related_leads":
+                    order = f"{match.get('related_name')}领先{match.get('lead_sessions')}日"
+                else:
+                    order = "同步"
+                relation = "、".join(
+                    [
+                        *match.get("relation_types", []),
+                        *(f"tag:{tag_id}" for tag_id in match.get("tag_ids", [])),
+                    ]
+                )
+                holding_segment = match.get("holding_segment", {})
+                related_segment = match.get("related_segment", {})
+                daily_match_rows.append(
+                    [
+                        holding.get("name"),
+                        match.get("related_name"),
+                        relation or "—",
+                        f"{float(match.get('correlation', 0)):.2f}",
+                        (
+                            f"{holding_segment.get('start')}~{holding_segment.get('end')} / "
+                            f"{related_segment.get('start')}~{related_segment.get('end')}"
+                        ),
+                        order,
+                    ]
+                )
+        lines.extend(
+            _markdown_table(
+                ["持仓", "关联标的", "关系/标签", "相关系数", "持仓段 / 关联段", "先后"],
+                daily_match_rows,
+            )
+        )
+        if not daily_match_rows:
+            lines.append("")
+            lines.append("当前严格阈值下未找到显著的日 K 分段曲线相似关系。")
 
     weekly = payload.get("weekly_daily_review", {})
     if weekly.get("enabled"):
@@ -495,6 +586,7 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
             f"- 量能：{payload['methodology']['volume']}",
             f"- 数字形态：{payload['methodology']['patterns']}",
             f"- 一致性：{payload['methodology']['alignment']}",
+            f"- 标签：{payload['methodology'].get('tags', '—')}",
             "",
         ]
     )

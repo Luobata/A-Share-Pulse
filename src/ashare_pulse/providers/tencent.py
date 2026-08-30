@@ -90,6 +90,8 @@ def parse_tencent_quote(symbol: str, payload: str, timezone: str = "Asia/Shangha
         quoted_at=_parse_timestamp(_field(fields, 30), timezone),
         source="tencent_public_quote",
         asset_type=infer_asset_type(normalized),
+        upper_limit=_number(_field(fields, 47)),
+        lower_limit=_number(_field(fields, 48)),
         raw={"fields": fields},
     )
 

@@ -22,6 +22,8 @@ class Quote:
     quoted_at: datetime
     source: str
     asset_type: str = "stock"
+    upper_limit: float | None = None
+    lower_limit: float | None = None
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def to_dict(self) -> dict[str, Any]:

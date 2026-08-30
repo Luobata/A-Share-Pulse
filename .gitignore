@@ -16,3 +16,4 @@ logs/
 # Local holdings can contain sensitive position and cost information.
 config/portfolio.local.yaml
 config/relationships.local.yaml
+config/tags.local.yaml

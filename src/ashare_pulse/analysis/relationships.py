@@ -31,6 +31,7 @@ def build_relationship_catalog(
             relation_type: str,
             source: str,
             sector_id: str | None = None,
+            tag_id: str | None = None,
             label: str | None = None,
             tags: tuple[str, ...] = (),
             note: str | None = None,
@@ -48,6 +49,7 @@ def build_relationship_catalog(
                     "relation_types": [],
                     "sources": [],
                     "sector_ids": [],
+                    "tag_ids": [],
                     "tags": [],
                     "note": None,
                 },
@@ -58,6 +60,8 @@ def build_relationship_catalog(
                 entry["sources"].append(source)
             if sector_id and sector_id not in entry["sector_ids"]:
                 entry["sector_ids"].append(sector_id)
+            if tag_id and tag_id not in entry["tag_ids"]:
+                entry["tag_ids"].append(tag_id)
             for tag in tags:
                 if tag not in entry["tags"]:
                     entry["tags"].append(tag)
@@ -85,6 +89,20 @@ def build_relationship_catalog(
                     source="system",
                     sector_id=sector_id,
                     tags=(f"sector:{sector_id}", "etf"),
+                )
+        for tag in config.tags:
+            if not tag.enabled:
+                continue
+            tag_members = [normalize_cn_symbol(symbol) for symbol in tag.members]
+            if owner not in tag_members:
+                continue
+            for symbol in tag_members:
+                add(
+                    symbol,
+                    relation_type="tag_peer",
+                    source="tag_system",
+                    tag_id=tag.id,
+                    tags=(f"tag:{tag.id}",),
                 )
         for symbol in holding.related_etfs:
             add(

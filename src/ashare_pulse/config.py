@@ -45,6 +45,19 @@ class RelationshipConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class TagConfig:
+    id: str
+    name: str
+    category: str = "feature"
+    description: str | None = None
+    aliases: tuple[str, ...] = ()
+    members: tuple[str, ...] = ()
+    source: str | None = None
+    updated_at: str | None = None
+    enabled: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     config_dir: Path
     data_dir: Path
@@ -52,6 +65,7 @@ class AppConfig:
     settings: dict[str, Any] = field(compare=False)
     holdings: tuple[HoldingConfig, ...] = ()
     sectors: tuple[SectorConfig, ...] = ()
+    tags: tuple[TagConfig, ...] = ()
     manual_relationships: tuple[RelationshipConfig, ...] = ()
 
     @property
@@ -64,6 +78,9 @@ class AppConfig:
 
     def sector_map(self) -> dict[str, SectorConfig]:
         return {sector.id: sector for sector in self.sectors if sector.enabled}
+
+    def tag_map(self) -> dict[str, TagConfig]:
+        return {tag.id: tag for tag in self.tags if tag.enabled}
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -86,6 +103,41 @@ def _as_tuple(value: Any) -> tuple[str, ...]:
     return tuple(str(item).strip() for item in value if str(item).strip())
 
 
+def _merge_tag_documents(
+    base_document: dict[str, Any], local_document: dict[str, Any]
+) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    documents = (("tags.yaml", base_document), ("tags.local.yaml", local_document))
+    for source_name, document in documents:
+        for index, item in enumerate(document.get("tags", [])):
+            if not isinstance(item, dict) or not item.get("id"):
+                raise ConfigError(f"{source_name} tags[{index}] 缺少 id")
+            tag_id = str(item["id"]).strip()
+            if source_name == "tags.yaml" and tag_id in merged:
+                raise ConfigError(f"标签 id 重复: {tag_id}")
+            if tag_id not in merged:
+                merged[tag_id] = {"id": tag_id, "members": [], "aliases": []}
+                order.append(tag_id)
+            current = merged[tag_id]
+            for key, value in item.items():
+                if key not in {"members", "aliases", "add_members", "remove_members"}:
+                    current[key] = value
+            if "members" in item:
+                current["members"] = list(_as_tuple(item.get("members")))
+            if "aliases" in item:
+                current["aliases"] = list(
+                    dict.fromkeys([*current.get("aliases", []), *_as_tuple(item.get("aliases"))])
+                )
+            current["members"] = list(
+                dict.fromkeys([*current.get("members", []), *_as_tuple(item.get("add_members"))])
+            )
+            removed = set(_as_tuple(item.get("remove_members")))
+            if removed:
+                current["members"] = [value for value in current["members"] if value not in removed]
+    return [merged[tag_id] for tag_id in order]
+
+
 def load_config(config_dir: str | Path | None = None) -> AppConfig:
     resolved_config_dir = (
         Path(config_dir or os.getenv("PULSE_CONFIG_DIR", "config")).expanduser().resolve()
@@ -99,6 +151,10 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
     )
     portfolio = _load_yaml(portfolio_path)
     sectors_document = _load_yaml(resolved_config_dir / "sectors.yaml")
+    tags_path = resolved_config_dir / "tags.yaml"
+    tags_document = _load_yaml(tags_path) if tags_path.exists() else {"tags": []}
+    local_tags_path = resolved_config_dir / "tags.local.yaml"
+    local_tags_document = _load_yaml(local_tags_path) if local_tags_path.exists() else {"tags": []}
     local_relationships_path = resolved_config_dir / "relationships.local.yaml"
     relationships_path = (
         local_relationships_path
@@ -160,6 +216,24 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
     if unknown:
         raise ConfigError(f"持仓引用了不存在的板块: {', '.join(sorted(unknown))}")
 
+    tags: list[TagConfig] = []
+    for index, item in enumerate(_merge_tag_documents(tags_document, local_tags_document)):
+        if not item.get("name"):
+            raise ConfigError(f"标签 tags[{index}] 缺少 name")
+        tags.append(
+            TagConfig(
+                id=str(item["id"]).strip(),
+                name=str(item["name"]).strip(),
+                category=str(item.get("category", "feature")).strip(),
+                description=(str(item["description"]).strip() if item.get("description") else None),
+                aliases=_as_tuple(item.get("aliases")),
+                members=_as_tuple(item.get("members")),
+                source=str(item["source"]).strip() if item.get("source") else None,
+                updated_at=str(item["updated_at"]).strip() if item.get("updated_at") else None,
+                enabled=bool(item.get("enabled", True)),
+            )
+        )
+
     manual_relationships: list[RelationshipConfig] = []
     for index, item in enumerate(relationships_document.get("relationships", [])):
         if not isinstance(item, dict) or not item.get("owner_symbol") or not item.get("symbol"):
@@ -185,5 +259,6 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
         settings=settings,
         holdings=tuple(holdings),
         sectors=tuple(sectors),
+        tags=tuple(tags),
         manual_relationships=tuple(manual_relationships),
     )

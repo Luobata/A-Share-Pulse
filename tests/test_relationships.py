@@ -25,12 +25,17 @@ relationships:
 """,
         encoding="utf-8",
     )
+    (config_dir / "tags.yaml").write_text(
+        "tags: [{id: cpo, name: CPO, members: [sh600001, sh600002]}]\n",
+        encoding="utf-8",
+    )
     config = load_config(config_dir)
 
     catalog = build_relationship_catalog(config, {"tech": ["sh600001", "sh600002"]})
 
     peer = next(item for item in catalog["sh600001"] if item["symbol"] == "sh600002")
     etf = next(item for item in catalog["sh600001"] if item["symbol"] == "sh510300")
-    assert set(peer["relation_types"]) == {"sector_peer", "sibling"}
-    assert set(peer["sources"]) == {"system", "manual"}
+    assert set(peer["relation_types"]) == {"sector_peer", "tag_peer", "sibling"}
+    assert set(peer["sources"]) == {"system", "tag_system", "manual"}
+    assert peer["tag_ids"] == ["cpo"]
     assert etf["relation_types"] == ["sector_etf"]

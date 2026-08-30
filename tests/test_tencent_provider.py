@@ -21,6 +21,8 @@ def _payload() -> str:
         34: "1288.00",
         36: "16126",
         38: "0.13",
+        47: "1421.53",
+        48: "1163.07",
         49: "0.54",
         57: "208600.8422",
     }
@@ -49,4 +51,6 @@ def test_parse_tencent_quote_fields_and_units() -> None:
     assert quote.change_pct == 0.39
     assert quote.volume_ratio == 0.54
     assert quote.amount_cny == 2_086_008_422.0
+    assert quote.upper_limit == 1421.53
+    assert quote.lower_limit == 1163.07
     assert quote.quoted_at.isoformat() == "2026-08-28T16:15:00+08:00"

@@ -1,0 +1,55 @@
+# 独立证券标签体系。标签不等同于行业板块，同一证券可以拥有多个跨板块特征。
+# 私人增补或修正写入 tags.local.yaml，可使用 members、add_members、remove_members。
+tags:
+  - id: cpo
+    name: CPO
+    category: concept
+    description: 共封装光学及其相关高速光互联主题，成员需定期人工复核。
+    aliases: [共封装光学]
+    source: manual_seed
+    updated_at: "2026-08-30"
+    enabled: true
+    members:
+      - sz300308  # 中际旭创
+      - sz300502  # 新易盛
+      - sz300394  # 天孚通信
+      - sz002281  # 光迅科技
+      - sh688498  # 源杰科技
+
+  - id: optical_module
+    name: 光模块
+    category: product
+    description: 高速光模块及光通信收发模块相关标的。
+    source: manual_seed
+    updated_at: "2026-08-30"
+    enabled: true
+    members:
+      - sz300308  # 中际旭创
+      - sz300502  # 新易盛
+      - sz002281  # 光迅科技
+
+  - id: optical_component
+    name: 光器件/光芯片
+    category: product
+    description: 光器件、光引擎组件或光芯片相关标的。
+    source: manual_seed
+    updated_at: "2026-08-30"
+    enabled: true
+    members:
+      - sz300394  # 天孚通信
+      - sz002281  # 光迅科技
+      - sh688498  # 源杰科技
+
+  - id: fiber_cable
+    name: 光纤光缆
+    category: product
+    description: 光纤、光缆及通信线缆相关标的。
+    aliases: [光纤, 光缆]
+    source: manual_seed
+    updated_at: "2026-08-30"
+    enabled: true
+    members:
+      - sh600105  # 永鼎股份
+      - sh601869  # 长飞光纤
+      - sh600487  # 亨通光电
+      - sh600522  # 中天科技

@@ -76,3 +76,19 @@ relationships:
 
     assert config.manual_relationships[0].relation_type == "sibling"
     assert config.manual_relationships[0].tags == ("manual",)
+
+
+def test_independent_tags_merge_local_additions_and_removals(tmp_path: Path) -> None:
+    config_dir = _write_config(tmp_path)
+    (config_dir / "tags.yaml").write_text(
+        "tags: [{id: cpo, name: CPO, category: concept, members: [sh600519, sh688981]}]\n",
+        encoding="utf-8",
+    )
+    (config_dir / "tags.local.yaml").write_text(
+        "tags: [{id: cpo, add_members: [sz000001], remove_members: [sh688981]}]\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(config_dir)
+
+    assert config.tag_map()["cpo"].members == ("sh600519", "sz000001")

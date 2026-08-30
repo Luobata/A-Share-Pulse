@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.0.0"
+sop_version: "1.1.0"
 
 scheduler:
   morning:
@@ -40,9 +40,15 @@ analysis:
   intraday_events:
     enabled: true
     cooldown_minutes: 15
-    max_events_per_asset: 8
-    max_events_per_holding: 4
+    # 上限只裁剪次要反转噪声；上涨/快速拉升/涨停状态链始终保留。
+    max_events_per_asset: 16
+    max_events_per_holding: 8
     fetch_workers: 8
+    daily_rise:
+      minimum_change_pct: 0.0
+    limit_actions:
+      enabled: true
+      price_tolerance: 0.005
     rapid_rise:
       window_minutes: 5
       ignore_before: "09:45"
@@ -59,7 +65,18 @@ analysis:
       window_minutes: 15
       minimum_points: 8
       minimum_correlation: 0.75
-      lead_lag_window_minutes: 15
+      lead_lag_window_minutes: 30
+  daily_curve_similarity:
+    enabled: true
+    phases: [intraday, close]
+    history_calendar_days: 240
+    fetch_workers: 8
+    lookback_sessions: 80
+    window_sessions: 10
+    max_lag_sessions: 10
+    minimum_correlation: 0.85
+    minimum_path_range_pct: 2.0
+    max_matches_per_holding: 5
   weekly_daily_review:
     enabled: true
     history_calendar_days: 150

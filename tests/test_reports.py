@@ -75,3 +75,83 @@ def test_a_share_report_renders_weekly_sector_metrics() -> None:
 
     assert "### 关注板块周度表现" in report
     assert "| 半导体 | 12 | +1.20% | +3.40% | 0.90x | +0.80% |" in report
+
+
+def test_a_share_report_renders_tags_actions_and_daily_lead_order() -> None:
+    payload = {
+        "job": "close",
+        "generated_at": "2026-08-28T16:30:00+08:00",
+        "market": {"data_as_of": "2026-08-28T15:00:00+08:00", "etfs": []},
+        "portfolio_summary": {},
+        "holdings": [
+            {
+                "name": "持仓一",
+                "symbol": "sh600001",
+                "asset_tags": [{"id": "cpo", "name": "CPO"}],
+                "relationship_type_counts": {"tag_peer": 2, "sector_peer": 1},
+                "patterns": [],
+            }
+        ],
+        "intraday_analysis": {
+            "enabled": True,
+            "definitions": {
+                "daily_rise": "首次越过昨收",
+                "rapid_rise": "5分钟阈值",
+                "limit_actions": "涨停、炸板、回封状态链",
+                "reversal": "反向确认",
+                "similarity": "分钟收益相关",
+            },
+            "holding_actions": [
+                {
+                    "name": "持仓一",
+                    "daily_rise": True,
+                    "rapid_rise_count": 1,
+                    "touched_limit_up": True,
+                    "limit_status": "炸板后回封",
+                    "limit_break_count": 1,
+                    "limit_reseal_count": 1,
+                }
+            ],
+            "holding_events": [],
+        },
+        "daily_curve_similarity": {
+            "enabled": True,
+            "as_of_date": "2026-08-28",
+            "requested_cutoff": "2026-08-30",
+            "methodology": "10日收益曲线",
+            "holdings": [
+                {
+                    "name": "持仓一",
+                    "matches": [
+                        {
+                            "related_name": "同标签标的",
+                            "relation_types": ["tag_peer"],
+                            "tag_ids": ["cpo"],
+                            "correlation": 0.93,
+                            "order": "related_leads",
+                            "lead_sessions": 2,
+                            "holding_segment": {
+                                "start": "2026-08-10",
+                                "end": "2026-08-21",
+                            },
+                            "related_segment": {
+                                "start": "2026-08-06",
+                                "end": "2026-08-19",
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        "sectors": [],
+        "errors": [],
+        "methodology": {"volume": "v", "patterns": "p", "alignment": "a", "tags": "t"},
+    }
+
+    report = render_a_share_report(payload)
+
+    assert "| 持仓一 | CPO | 1 | 2 | 0 | 0 |" in report
+    assert "| 持仓一 | 是 | 1 | 是 | 炸板后回封 | 1 | 1 |" in report
+    assert "已自动回落到最近交易日" in report
+    assert "同标签标的领先2日" in report
+    assert "tag_peer、tag:cpo" in report

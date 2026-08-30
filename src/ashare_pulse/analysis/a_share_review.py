@@ -6,6 +6,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from ashare_pulse.analysis.daily_similarity import analyze_daily_curve_relationships
 from ashare_pulse.analysis.intraday_events import analyze_intraday_relationships
 from ashare_pulse.analysis.patterns import detect_price_patterns
 from ashare_pulse.analysis.recent_high import confirm_recent_high
@@ -13,6 +14,7 @@ from ashare_pulse.analysis.relationships import (
     build_relationship_catalog,
     relationship_type_counts,
 )
+from ashare_pulse.analysis.tags import build_asset_tag_map, tag_catalog_payload
 from ashare_pulse.analysis.volume import classify_volume
 from ashare_pulse.analysis.weekly_review import build_weekly_daily_review
 from ashare_pulse.config import AppConfig, SectorConfig
@@ -194,6 +196,7 @@ class AShareReviewAnalyzer:
             discovered_names.update(names)
 
         relationship_catalog = build_relationship_catalog(self.config, sector_members)
+        asset_tag_map = build_asset_tag_map(self.config)
 
         required_symbols: list[str] = []
         required_symbols.extend(holding.symbol for holding in self.config.holdings)
@@ -409,6 +412,7 @@ class AShareReviewAnalyzer:
                         if relationship["symbol"] in quote_map
                     ],
                     "relationship_type_counts": relationship_type_counts(relationships),
+                    "asset_tags": asset_tag_map.get(symbol, []),
                     "related_etfs": [item.to_dict() for item in related_asset_quotes],
                 }
             )
@@ -483,29 +487,66 @@ class AShareReviewAnalyzer:
         elif intraday_analysis["enabled"]:
             intraday_analysis["reason"] = "未配置分钟线数据源"
 
+        daily_similarity_settings = analysis_settings.get("daily_curve_similarity", {})
+        daily_similarity_phases = set(daily_similarity_settings.get("phases", ["close"]))
+        should_run_daily_similarity = bool(daily_similarity_settings.get("enabled", True)) and (
+            phase in daily_similarity_phases
+        )
+        daily_curve_similarity: dict[str, Any] = {
+            "enabled": should_run_daily_similarity,
+            "holdings": [],
+        }
         weekly_settings = analysis_settings.get("weekly_daily_review", {})
         weekly_daily_review: dict[str, Any] = {
             "enabled": False,
             "scheduled_for_session": session_date.weekday() == 4,
         }
-        if (
+        should_run_weekly = (
             phase == "close"
             and session_date.weekday() == 4
             and bool(weekly_settings.get("enabled", True))
-            and self.daily_history is not None
-        ):
-            history_days = int(weekly_settings.get("history_calendar_days", 150))
-            weekly_frames, weekly_errors = self.daily_history.fetch_many(
-                normalized_required,
-                start_date=(session_date - timedelta(days=history_days)).strftime("%Y%m%d"),
-                end_date=session_date.strftime("%Y%m%d"),
-                adjust="qfq",
-                max_workers=int(weekly_settings.get("fetch_workers", 8)),
+        )
+        daily_frames: dict[str, Any] = {}
+        if (should_run_daily_similarity or should_run_weekly) and self.daily_history is not None:
+            similarity_end_date = (
+                session_date if phase == "close" else session_date - timedelta(days=1)
             )
-            errors.extend(weekly_errors)
+            history_end_date = session_date if should_run_weekly else similarity_end_date
+            history_days = max(
+                int(daily_similarity_settings.get("history_calendar_days", 240))
+                if should_run_daily_similarity
+                else 0,
+                int(weekly_settings.get("history_calendar_days", 150)) if should_run_weekly else 0,
+            )
+            daily_frames, daily_errors = self.daily_history.fetch_many(
+                normalized_required,
+                start_date=(history_end_date - timedelta(days=history_days)).strftime("%Y%m%d"),
+                end_date=history_end_date.strftime("%Y%m%d"),
+                adjust="qfq",
+                max_workers=max(
+                    int(daily_similarity_settings.get("fetch_workers", 8)),
+                    int(weekly_settings.get("fetch_workers", 8)),
+                ),
+            )
+            errors.extend(daily_errors)
+            if should_run_daily_similarity:
+                daily_curve_similarity = analyze_daily_curve_relationships(
+                    holding_symbols=[
+                        normalize_cn_symbol(item.symbol) for item in self.config.holdings
+                    ],
+                    relationship_catalog=relationship_catalog,
+                    frames=daily_frames,
+                    quote_map=quote_map,
+                    as_of_date=similarity_end_date,
+                    settings=daily_similarity_settings,
+                )
+        elif should_run_daily_similarity:
+            daily_curve_similarity["reason"] = "未配置历史日线数据源"
+
+        if should_run_weekly and self.daily_history is not None:
             weekly_daily_review = build_weekly_daily_review(
                 config=self.config,
-                frames=weekly_frames,
+                frames=daily_frames,
                 quote_map=quote_map,
                 relationship_catalog=relationship_catalog,
                 sector_members=sector_members,
@@ -524,6 +565,7 @@ class AShareReviewAnalyzer:
                     "形态标签不代表技术分析结论。"
                 ),
                 "alignment": "比较涨跌方向与涨跌幅差异。",
+                "tags": "独立证券标签共享成员自动形成 tag_peer 关联标的。",
             },
             "market": {
                 "data_as_of": market_data_as_of.isoformat() if market_data_as_of else None,
@@ -534,8 +576,11 @@ class AShareReviewAnalyzer:
                 "etfs": [item.to_dict() for item in market_quotes],
             },
             "portfolio_summary": portfolio_summary,
+            "tag_catalog": tag_catalog_payload(self.config),
+            "asset_tag_map": asset_tag_map,
             "relationship_catalog": relationship_catalog,
             "intraday_analysis": intraday_analysis,
+            "daily_curve_similarity": daily_curve_similarity,
             "weekly_daily_review": weekly_daily_review,
             "holdings": holding_rows,
             "sectors": sector_rows,
