@@ -10,6 +10,7 @@ import yaml
 
 from ashare_pulse.config import TagConfig, load_config
 from ashare_pulse.providers.tencent import normalize_cn_symbol
+from ashare_pulse.tag_sync import read_generated_catalog
 
 _TAG_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 _SYMBOL = re.compile(r"^(sh|sz|bj)\d{6}$")
@@ -53,8 +54,15 @@ def _tag_to_dict(tag: TagConfig) -> dict[str, Any]:
         "members": list(tag.members),
         "member_count": len(tag.members),
         "source": tag.source or "",
+        "source_url": tag.source_url or "",
+        "external_id": tag.external_id or "",
+        "taxonomy": tag.taxonomy or "",
+        "confidence": tag.confidence or "",
         "updated_at": tag.updated_at or "",
+        "generated": tag.generated,
         "enabled": tag.enabled,
+        "relationship_enabled": tag.relationship_enabled,
+        "sentiment_enabled": tag.sentiment_enabled,
     }
 
 
@@ -68,7 +76,7 @@ class PersonalConfigStore:
         self.local_tags_path = self.config_dir / "tags.local.yaml"
         self._lock = threading.RLock()
 
-    def _base_tag_map(self) -> dict[str, dict[str, Any]]:
+    def _public_tag_map(self) -> dict[str, dict[str, Any]]:
         document = _document(self.base_tags_path, "tags")
         return {
             str(item["id"]): item
@@ -76,12 +84,24 @@ class PersonalConfigStore:
             if isinstance(item, dict) and item.get("id")
         }
 
+    def _generated_tag_map(self) -> dict[str, dict[str, Any]]:
+        document = read_generated_catalog(self.config_dir)
+        return {
+            str(item["id"]): item
+            for item in document.get("tags", [])
+            if isinstance(item, dict) and item.get("id")
+        }
+
+    def _base_tag_map(self) -> dict[str, dict[str, Any]]:
+        return {**self._generated_tag_map(), **self._public_tag_map()}
+
     def _local_tag_document(self) -> dict[str, Any]:
         return _document(self.local_tags_path, "tags")
 
     def list_tags(self) -> list[dict[str, Any]]:
         config = load_config(self.config_dir)
-        base_ids = set(self._base_tag_map())
+        public_ids = set(self._public_tag_map())
+        generated_ids = set(self._generated_tag_map())
         local_ids = {
             str(item["id"])
             for item in self._local_tag_document().get("tags", [])
@@ -90,7 +110,11 @@ class PersonalConfigStore:
         return [
             {
                 **_tag_to_dict(tag),
-                "origin": "公共基线" if tag.id in base_ids else "私人标签",
+                "origin": (
+                    "公共基线"
+                    if tag.id in public_ids
+                    else ("自动同步" if tag.id in generated_ids else "私人标签")
+                ),
                 "has_local_override": tag.id in local_ids,
             }
             for tag in config.tags
@@ -120,6 +144,8 @@ class PersonalConfigStore:
                 "source": str(desired.get("source") or "personal_admin").strip(),
                 "updated_at": str(desired.get("updated_at") or date.today().isoformat()),
                 "enabled": bool(desired.get("enabled", True)),
+                "relationship_enabled": bool(desired.get("relationship_enabled", True)),
+                "sentiment_enabled": bool(desired.get("sentiment_enabled", True)),
                 "members": desired_members,
             }
             entries.append(override)
@@ -133,6 +159,8 @@ class PersonalConfigStore:
                 "description": str(base.get("description") or ""),
                 "source": str(base.get("source") or ""),
                 "enabled": bool(base.get("enabled", True)),
+                "relationship_enabled": bool(base.get("relationship_enabled", True)),
+                "sentiment_enabled": bool(base.get("sentiment_enabled", True)),
             }
             for key, default in scalar_defaults.items():
                 value = desired.get(key, default)
@@ -171,6 +199,18 @@ class PersonalConfigStore:
                 "source": str(payload.get("source") or "personal_admin").strip(),
                 "updated_at": date.today().isoformat(),
                 "enabled": bool(payload.get("enabled", True)),
+                "relationship_enabled": bool(
+                    payload.get(
+                        "relationship_enabled",
+                        existing.get("relationship_enabled", True) if existing else True,
+                    )
+                ),
+                "sentiment_enabled": bool(
+                    payload.get(
+                        "sentiment_enabled",
+                        existing.get("sentiment_enabled", True) if existing else True,
+                    )
+                ),
                 "members": members,
             }
             self._write_effective_tag(desired)
@@ -302,3 +342,7 @@ class PersonalConfigStore:
                     continue
                 members = [value for value in tag["members"] if value != normalized]
                 self._write_effective_tag({**tag, "members": members})
+
+    def tag_sync_status(self) -> dict[str, Any]:
+        document = read_generated_catalog(self.config_dir)
+        return {key: value for key, value in document.items() if key != "tags"}

@@ -197,7 +197,15 @@ class AShareReviewAnalyzer:
             discovered_names.update(names)
 
         relationship_catalog = build_relationship_catalog(self.config, sector_members)
-        asset_tag_map = build_asset_tag_map(self.config)
+        holding_symbols = {normalize_cn_symbol(holding.symbol) for holding in self.config.holdings}
+        active_tags = []
+        for tag in self.config.tags:
+            if not tag.enabled or not (tag.relationship_enabled or tag.sentiment_enabled):
+                continue
+            tag_members = {normalize_cn_symbol(symbol) for symbol in tag.members}
+            if holding_symbols & tag_members:
+                active_tags.append(tag)
+        active_tag_ids = {tag.id for tag in active_tags}
 
         required_symbols: list[str] = []
         required_symbols.extend(holding.symbol for holding in self.config.holdings)
@@ -208,14 +216,14 @@ class AShareReviewAnalyzer:
                 required_symbols.extend(sector.etfs)
         for holding in self.config.holdings:
             required_symbols.extend(holding.related_etfs)
-        for tag in self.config.tags:
-            if tag.enabled:
-                required_symbols.extend(tag.members)
+        for tag in active_tags:
+            required_symbols.extend(tag.members)
         for relationships in relationship_catalog.values():
             required_symbols.extend(item["symbol"] for item in relationships)
         normalized_required = list(
             dict.fromkeys(normalize_cn_symbol(symbol) for symbol in required_symbols)
         )
+        asset_tag_map = build_asset_tag_map(self.config, set(normalized_required))
         quote_map = self.quote_provider.fetch_quotes(normalized_required)
         missing = set(normalized_required) - set(quote_map)
         if missing:
@@ -610,7 +618,7 @@ class AShareReviewAnalyzer:
                 "etfs": [item.to_dict() for item in market_quotes],
             },
             "portfolio_summary": portfolio_summary,
-            "tag_catalog": tag_catalog_payload(self.config),
+            "tag_catalog": tag_catalog_payload(self.config, active_tag_ids),
             "asset_tag_map": asset_tag_map,
             "relationship_catalog": relationship_catalog,
             "intraday_analysis": intraday_analysis,

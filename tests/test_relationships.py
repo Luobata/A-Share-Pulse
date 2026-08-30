@@ -29,7 +29,10 @@ relationships:
         encoding="utf-8",
     )
     (config_dir / "tags.yaml").write_text(
-        "tags: [{id: cpo, name: CPO, members: [sh600001, sh600002]}]\n",
+        """tags:
+  - {id: cpo, name: CPO, members: [sh600001, sh600002]}
+  - {id: broad, name: 宽泛标签, relationship_enabled: false, members: [sh600001, sh600003]}
+""",
         encoding="utf-8",
     )
     config = load_config(config_dir)
@@ -46,5 +49,6 @@ relationships:
     assert set(peer["relation_types"]) == {"sector_peer", "tag_peer", "sibling"}
     assert set(peer["sources"]) == {"system", "tag_system", "manual"}
     assert peer["tag_ids"] == ["cpo"]
+    assert not any(item["symbol"] == "sh600003" for item in catalog["sh600001"])
     assert etf["relation_types"] == ["sector_etf"]
     assert benchmarks == {"sh510500", "sh512100"}

@@ -98,7 +98,7 @@ def build_relationship_catalog(
                 tags=("market_benchmark", "etf"),
             )
         for tag in config.tags:
-            if not tag.enabled:
+            if not tag.enabled or not tag.relationship_enabled:
                 continue
             tag_members = [normalize_cn_symbol(symbol) for symbol in tag.members]
             if owner not in tag_members:

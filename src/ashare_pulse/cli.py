@@ -34,6 +34,29 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("scheduler", help="启动常驻调度器")
     subparsers.add_parser("show-schedule", help="显示下次计划执行时间")
     subparsers.add_parser("doctor", help="验证配置、交易日历和核心数据接口")
+    sync_tags_parser = subparsers.add_parser("sync-tags", help="同步全市场独立标签目录")
+    sync_tags_parser.add_argument("--workers", type=int, default=8, help="并发请求数，默认 8")
+    sync_tags_parser.add_argument(
+        "--skip-eastmoney",
+        action="store_true",
+        help="跳过东方财富行业/概念源",
+    )
+    sync_tags_parser.add_argument(
+        "--skip-sina",
+        action="store_true",
+        help="跳过新浪行业/概念/地域源",
+    )
+    sync_tags_parser.add_argument(
+        "--include-ths",
+        action="store_true",
+        help="额外尝试同花顺细分行业/概念源（可能触发访问限制）",
+    )
+    sync_tags_parser.add_argument(
+        "--skip-shenwan",
+        action="store_true",
+        help="跳过申万一级/二级行业源",
+    )
+    subparsers.add_parser("tag-status", help="显示最近一次标签同步覆盖率")
 
     web_parser = subparsers.add_parser("web", help="启动个人复盘后台")
     web_parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认仅本机访问")
@@ -114,6 +137,46 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         config = load_config(args.config_dir)
+        if args.command == "sync-tags":
+            from ashare_pulse.tag_sync import sync_tag_catalog
+
+            logging.getLogger("httpx").setLevel(logging.WARNING)
+            result = sync_tag_catalog(
+                config,
+                workers=max(1, args.workers),
+                include_eastmoney=not args.skip_eastmoney,
+                include_sina=not args.skip_sina,
+                include_ths=args.include_ths,
+                include_shenwan=not args.skip_shenwan,
+            )
+            metrics = result["metrics"]
+            print(f"标签目录: {result['output_path']}")
+            print(
+                f"标签数: {metrics['tag_count']}，成员关系: {metrics['membership_count']}，"
+                f"全A覆盖: {metrics['tagged_symbol_count']}/"
+                f"{metrics['universe_symbol_count']} ({metrics['tagged_coverage_pct']}%)"
+            )
+            for source in result["sources"]:
+                print(
+                    f"- {source['label']}: {source['status']}，"
+                    f"{source['tag_count']} 标签，保留缓存 {source['preserved_tag_count']}"
+                )
+                for error in source["errors"][:3]:
+                    print(f"  {error}")
+            return 0
+        if args.command == "tag-status":
+            from ashare_pulse.tag_sync import read_generated_catalog
+
+            result = read_generated_catalog(config.config_dir)
+            metrics = result.get("metrics", {})
+            print(f"最近同步: {result.get('generated_at') or '尚未同步'}")
+            print(
+                f"标签数: {metrics.get('tag_count', 0)}，"
+                f"全A覆盖率: {metrics.get('tagged_coverage_pct', '—')}%"
+            )
+            for source in result.get("sources", []):
+                print(f"- {source.get('label')}: {source.get('status')}")
+            return 0
         if args.command == "scheduler":
             run_scheduler(config)
             return 0

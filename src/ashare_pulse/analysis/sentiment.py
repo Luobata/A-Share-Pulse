@@ -237,6 +237,7 @@ def build_daily_sentiment(
         for sector in config.sectors
         if sector.enabled
     ]
+    holding_symbols = {normalize_cn_symbol(holding.symbol) for holding in config.holdings}
     sector_groups = [
         aggregate_sentiment_group(
             group_id=tag.id,
@@ -250,6 +251,11 @@ def build_daily_sentiment(
         )
         for tag in config.tags
         if tag.enabled
+        and tag.sentiment_enabled
+        and (
+            not holding_symbols
+            or holding_symbols.intersection(normalize_cn_symbol(symbol) for symbol in tag.members)
+        )
     ]
     return {
         "enabled": True,

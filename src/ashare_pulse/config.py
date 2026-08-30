@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,8 +54,15 @@ class TagConfig:
     aliases: tuple[str, ...] = ()
     members: tuple[str, ...] = ()
     source: str | None = None
+    source_url: str | None = None
+    external_id: str | None = None
+    taxonomy: str | None = None
+    confidence: str | None = None
     updated_at: str | None = None
+    generated: bool = False
     enabled: bool = True
+    relationship_enabled: bool = True
+    sentiment_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +75,7 @@ class AppConfig:
     sectors: tuple[SectorConfig, ...] = ()
     tags: tuple[TagConfig, ...] = ()
     manual_relationships: tuple[RelationshipConfig, ...] = ()
+    tag_catalog_metadata: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @property
     def database_path(self) -> Path:
@@ -95,6 +104,16 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return value
 
 
+def _load_json(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"JSON 格式错误 {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ConfigError(f"配置文件顶层必须是对象: {path}")
+    return value
+
+
 def _as_tuple(value: Any) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -104,17 +123,23 @@ def _as_tuple(value: Any) -> tuple[str, ...]:
 
 
 def _merge_tag_documents(
-    base_document: dict[str, Any], local_document: dict[str, Any]
+    base_document: dict[str, Any],
+    local_document: dict[str, Any],
+    generated_document: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {}
     order: list[str] = []
-    documents = (("tags.yaml", base_document), ("tags.local.yaml", local_document))
+    documents = (
+        ("tags.yaml", base_document),
+        ("tags.generated.json", generated_document or {"tags": []}),
+        ("tags.local.yaml", local_document),
+    )
     for source_name, document in documents:
         for index, item in enumerate(document.get("tags", [])):
             if not isinstance(item, dict) or not item.get("id"):
                 raise ConfigError(f"{source_name} tags[{index}] 缺少 id")
             tag_id = str(item["id"]).strip()
-            if source_name == "tags.yaml" and tag_id in merged:
+            if source_name != "tags.local.yaml" and tag_id in merged:
                 raise ConfigError(f"标签 id 重复: {tag_id}")
             if tag_id not in merged:
                 merged[tag_id] = {"id": tag_id, "members": [], "aliases": []}
@@ -153,6 +178,10 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
     sectors_document = _load_yaml(resolved_config_dir / "sectors.yaml")
     tags_path = resolved_config_dir / "tags.yaml"
     tags_document = _load_yaml(tags_path) if tags_path.exists() else {"tags": []}
+    generated_tags_path = resolved_config_dir / "tags.generated.json"
+    generated_tags_document = (
+        _load_json(generated_tags_path) if generated_tags_path.exists() else {"tags": []}
+    )
     local_tags_path = resolved_config_dir / "tags.local.yaml"
     local_tags_document = _load_yaml(local_tags_path) if local_tags_path.exists() else {"tags": []}
     local_relationships_path = resolved_config_dir / "relationships.local.yaml"
@@ -217,7 +246,9 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
         raise ConfigError(f"持仓引用了不存在的板块: {', '.join(sorted(unknown))}")
 
     tags: list[TagConfig] = []
-    for index, item in enumerate(_merge_tag_documents(tags_document, local_tags_document)):
+    for index, item in enumerate(
+        _merge_tag_documents(tags_document, local_tags_document, generated_tags_document)
+    ):
         if not item.get("name"):
             raise ConfigError(f"标签 tags[{index}] 缺少 name")
         tags.append(
@@ -229,8 +260,15 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
                 aliases=_as_tuple(item.get("aliases")),
                 members=_as_tuple(item.get("members")),
                 source=str(item["source"]).strip() if item.get("source") else None,
+                source_url=(str(item["source_url"]).strip() if item.get("source_url") else None),
+                external_id=(str(item["external_id"]).strip() if item.get("external_id") else None),
+                taxonomy=str(item["taxonomy"]).strip() if item.get("taxonomy") else None,
+                confidence=(str(item["confidence"]).strip() if item.get("confidence") else None),
                 updated_at=str(item["updated_at"]).strip() if item.get("updated_at") else None,
+                generated=bool(item.get("generated", False)),
                 enabled=bool(item.get("enabled", True)),
+                relationship_enabled=bool(item.get("relationship_enabled", True)),
+                sentiment_enabled=bool(item.get("sentiment_enabled", True)),
             )
         )
 
@@ -261,4 +299,7 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
         sectors=tuple(sectors),
         tags=tuple(tags),
         manual_relationships=tuple(manual_relationships),
+        tag_catalog_metadata={
+            key: value for key, value in generated_tags_document.items() if key != "tags"
+        },
     )

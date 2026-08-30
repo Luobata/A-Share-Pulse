@@ -7,13 +7,46 @@
 
   <section class="taxonomy-note reveal delay-1">
     <span>规则</span>
-    <p>公共基线的修改会以本地增量覆盖保存；私人标签只存在于当前设备。成员变化将在下一次复盘时自动重建 <code>tag_peer</code> 关联。</p>
+    <p>自动目录保留来源和更新时间；公共或自动标签的修改会以本地增量保存。只有启用“关联标的”的标签才生成 <code>tag_peer</code>，避免宽泛概念污染归因。</p>
   </section>
+
+  <section class="tag-catalog-summary reveal delay-1">
+    <div><span>CATALOG</span><strong>{{ all_tag_count }}</strong><small>全部标签</small></div>
+    <div><span>ACTIVE</span><strong>{{ tag_stats.enabled }}</strong><small>当前启用</small></div>
+    <div><span>RELATION</span><strong>{{ tag_stats.relationship }}</strong><small>关联标的</small></div>
+    <div><span>SENTIMENT</span><strong>{{ tag_stats.sentiment }}</strong><small>情绪统计</small></div>
+    <div class="sync-meta">
+      <span>LAST SYNC</span>
+      <strong>{{ sync_status.as_of_date or '—' }}</strong>
+      <small>
+        {% if sync_status.metrics %}
+          覆盖 {{ sync_status.metrics.tagged_symbol_count }}/{{ sync_status.metrics.universe_symbol_count }}（{{ sync_status.metrics.tagged_coverage_pct }}%）
+        {% else %}
+          运行 <code>uv run ashare-pulse sync-tags</code>
+        {% endif %}
+      </small>
+    </div>
+  </section>
+
+  {% if sync_status.sources %}
+    <section class="source-ledger reveal delay-1">
+      {% for source in sync_status.sources %}
+        <span class="source-state {{ source.status }}"><i></i>{{ source.label }} · {{ source.status }} · {{ source.tag_count }} 标签</span>
+      {% endfor %}
+    </section>
+  {% endif %}
+
+  <form class="tag-filter reveal delay-2" method="get" action="/tags">
+    <label><span>搜索</span><input name="q" value="{{ filters.q }}" placeholder="名称、ID、来源或证券代码"></label>
+    <label><span>分类</span><select name="category"><option value="">全部分类</option>{% for item in category_options %}<option value="{{ item }}" {{ 'selected' if filters.category == item else '' }}>{{ item }}</option>{% endfor %}</select></label>
+    <label><span>来源层</span><select name="origin"><option value="">全部来源</option>{% for item in origin_options %}<option value="{{ item }}" {{ 'selected' if filters.origin == item else '' }}>{{ item }}</option>{% endfor %}</select></label>
+    <button class="button ghost" type="submit">筛选 · {{ filtered_tag_count }}</button>
+  </form>
 
   <section class="tag-grid reveal delay-2">
     {% for tag in tags %}
       <article class="tag-card {{ '' if tag.enabled else 'is-disabled' }}">
-        <header><span>{{ "%02d" | format(loop.index) }}</span><em>{{ tag.category | upper }}</em><i class="{{ 'active' if tag.enabled else '' }}"></i></header>
+        <header><span>{{ "%02d" | format((page - 1) * 30 + loop.index) }}</span><em>{{ tag.category | upper }}</em><i class="{{ 'active' if tag.enabled else '' }}"></i></header>
         <h2>{{ tag.name }}</h2>
         <code>#{{ tag.id }}</code>
         <p>{{ tag.description or '暂无标签说明。' }}</p>
@@ -22,19 +55,33 @@
           <div><dt>关注标的</dt><dd>{{ watch_counts.get(tag.id, 0) }}</dd></div>
           <div><dt>来源</dt><dd>{{ tag.origin }}</dd></div>
         </dl>
+        <div class="tag-evidence">
+          <span>{{ tag.taxonomy or tag.source or '人工口径' }}</span>
+          {% if tag.confidence %}<span>置信度 {{ tag.confidence }}</span>{% endif %}
+          <span class="{{ 'on' if tag.relationship_enabled else 'off' }}">关联 {{ '开' if tag.relationship_enabled else '关' }}</span>
+          <span class="{{ 'on' if tag.sentiment_enabled else 'off' }}">情绪 {{ '开' if tag.sentiment_enabled else '关' }}</span>
+        </div>
         <div class="member-preview">
           {% for member in tag.members[:6] %}<span>{{ member }}</span>{% endfor %}
           {% if tag.member_count > 6 %}<span>+{{ tag.member_count - 6 }}</span>{% endif %}
         </div>
         <footer>
-          <button data-tag-edit data-item='{{ tag | tojson }}'>编辑</button>
-          <button class="danger" data-tag-delete="{{ tag.id }}" data-name="{{ tag.name }}">{{ '停用' if tag.origin == '公共基线' else '删除' }}</button>
+          <button data-tag-edit="{{ tag.id }}">编辑</button>
+          <button class="danger" data-tag-delete="{{ tag.id }}" data-name="{{ tag.name }}">{{ '删除' if tag.origin == '私人标签' else '停用' }}</button>
         </footer>
       </article>
     {% else %}
       <div class="empty-ledger compact"><h2>还没有标签</h2><p>创建第一个研究标签，开始组织关注标的。</p></div>
     {% endfor %}
   </section>
+
+  {% if page_count > 1 %}
+    <nav class="tag-pager reveal">
+      {% if page > 1 %}<a href="/tags?q={{ filters.q | urlencode }}&category={{ filters.category | urlencode }}&origin={{ filters.origin | urlencode }}&page={{ page - 1 }}">← 上一页</a>{% endif %}
+      <span>{{ page }} / {{ page_count }}</span>
+      {% if page < page_count %}<a href="/tags?q={{ filters.q | urlencode }}&category={{ filters.category | urlencode }}&origin={{ filters.origin | urlencode }}&page={{ page + 1 }}">下一页 →</a>{% endif %}
+    </nav>
+  {% endif %}
 
   <dialog id="tag-dialog" class="edit-dialog wide">
     <form id="tag-form">
@@ -49,6 +96,8 @@
       <label class="full-field"><span>标签说明</span><textarea name="description" rows="3" placeholder="定义边界、纳入与排除条件……"></textarea></label>
       <label class="full-field"><span>证券成员</span><textarea name="members" rows="5" placeholder="每行一个代码，或使用逗号分隔"></textarea><small>保存后会直接影响同标签关联和标签板块情绪统计。</small></label>
       <label class="switch-field"><input type="checkbox" name="enabled" checked><span><i></i>启用标签</span></label>
+      <label class="switch-field"><input type="checkbox" name="relationship_enabled" checked><span><i></i>用于关联标的</span></label>
+      <label class="switch-field"><input type="checkbox" name="sentiment_enabled" checked><span><i></i>用于情绪统计</span></label>
       <footer><button type="button" class="button ghost" data-dialog-close>取消</button><button class="button accent" type="submit">保存标签</button></footer>
     </form>
   </dialog>

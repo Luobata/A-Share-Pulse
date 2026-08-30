@@ -29,7 +29,7 @@
     const form = dialog?.querySelector("form");
     if (!form) return;
     form.reset();
-    form.querySelectorAll('input[type="checkbox"][name="enabled"]').forEach((item) => {
+    form.querySelectorAll('input[type="checkbox"][name="enabled"], input[type="checkbox"][name="relationship_enabled"], input[type="checkbox"][name="sentiment_enabled"]').forEach((item) => {
       item.checked = true;
     });
     const hidden = form.querySelectorAll('input[type="hidden"]');
@@ -142,22 +142,29 @@
     .filter(Boolean);
 
   document.querySelectorAll("[data-tag-edit]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const item = JSON.parse(button.dataset.item);
-      const dialog = document.querySelector("#tag-dialog");
-      resetDialog(dialog);
-      const form = dialog.querySelector("form");
-      form.elements.editing_id.value = item.id;
-      form.elements.id.value = item.id;
-      form.elements.id.disabled = true;
-      form.elements.name.value = item.name || "";
-      form.elements.category.value = item.category || "feature";
-      form.elements.source.value = item.source || "personal_admin";
-      form.elements.description.value = item.description || "";
-      form.elements.members.value = (item.members || []).join("\n");
-      form.elements.enabled.checked = Boolean(item.enabled);
-      form.querySelector("header h2").textContent = "编辑标签";
-      dialog.showModal();
+    button.addEventListener("click", async () => {
+      try {
+        const result = await requestJson(`/api/tags/${encodeURIComponent(button.dataset.tagEdit)}`);
+        const item = result.item;
+        const dialog = document.querySelector("#tag-dialog");
+        resetDialog(dialog);
+        const form = dialog.querySelector("form");
+        form.elements.editing_id.value = item.id;
+        form.elements.id.value = item.id;
+        form.elements.id.disabled = true;
+        form.elements.name.value = item.name || "";
+        form.elements.category.value = item.category || "feature";
+        form.elements.source.value = item.source || "personal_admin";
+        form.elements.description.value = item.description || "";
+        form.elements.members.value = (item.members || []).join("\n");
+        form.elements.enabled.checked = Boolean(item.enabled);
+        form.elements.relationship_enabled.checked = Boolean(item.relationship_enabled);
+        form.elements.sentiment_enabled.checked = Boolean(item.sentiment_enabled);
+        form.querySelector("header h2").textContent = "编辑标签";
+        dialog.showModal();
+      } catch (error) {
+        showToast(error.message, true);
+      }
     });
   });
 
@@ -174,6 +181,8 @@
         description: tagForm.elements.description.value,
         members: splitMembers(tagForm.elements.members.value),
         enabled: tagForm.elements.enabled.checked,
+        relationship_enabled: tagForm.elements.relationship_enabled.checked,
+        sentiment_enabled: tagForm.elements.sentiment_enabled.checked,
       };
       const url = editingId ? `/api/tags/${encodeURIComponent(editingId)}` : "/api/tags";
       await requestJson(url, { method: editingId ? "PUT" : "POST", body: JSON.stringify(payload) });

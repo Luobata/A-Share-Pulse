@@ -18,3 +18,5 @@ config/portfolio.local.yaml
 config/relationships.local.yaml
 config/tags.local.yaml
 config/watchlist.local.yaml
+# Public market classifications are reproducible and can be large; sync them per device.
+config/tags.generated.json

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,8 @@ class TagPayload(BaseModel):
     source: str = "personal_admin"
     members: list[str] = Field(default_factory=list)
     enabled: bool = True
+    relationship_enabled: bool = True
+    sentiment_enabled: bool = True
 
 
 def _pct(value: Any, digits: int = 2) -> str:
@@ -194,12 +197,39 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
         )
 
     @app.get("/tags", response_class=HTMLResponse)
-    def tags_page(request: Request) -> HTMLResponse:
+    def tags_page(
+        request: Request,
+        q: str = "",
+        category: str = "",
+        origin: str = "",
+        page: int = 1,
+    ) -> HTMLResponse:
         watchlist, tags = enriched_watchlist()
         watch_counts: dict[str, int] = {}
         for item in watchlist:
             for tag_id in item["tags"]:
                 watch_counts[tag_id] = watch_counts.get(tag_id, 0) + 1
+        query = q.strip().lower()
+        filtered_tags = [
+            tag
+            for tag in tags
+            if (not category or tag["category"] == category)
+            and (not origin or tag["origin"] == origin)
+            and (
+                not query
+                or query in tag["id"].lower()
+                or query in tag["name"].lower()
+                or query in tag["taxonomy"].lower()
+                or query in tag["source"].lower()
+                or query in {member.lower() for member in tag["members"]}
+            )
+        ]
+        page_size = 30
+        page_count = max(1, math.ceil(len(filtered_tags) / page_size))
+        current_page = min(max(1, page), page_count)
+        start = (current_page - 1) * page_size
+        visible_tags = filtered_tags[start : start + page_size]
+        sync_status = personal.tag_sync_status()
         return templates.TemplateResponse(
             request,
             "tags.html",
@@ -207,7 +237,22 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
                 request,
                 active="tags",
                 title="标签体系",
-                tags=tags,
+                tags=visible_tags,
+                all_tag_count=len(tags),
+                filtered_tag_count=len(filtered_tags),
+                category_options=sorted({tag["category"] for tag in tags}),
+                origin_options=["公共基线", "自动同步", "私人标签"],
+                filters={"q": q, "category": category, "origin": origin},
+                page=current_page,
+                page_count=page_count,
+                tag_stats={
+                    "enabled": sum(tag["enabled"] for tag in tags),
+                    "relationship": sum(
+                        tag["enabled"] and tag["relationship_enabled"] for tag in tags
+                    ),
+                    "sentiment": sum(tag["enabled"] and tag["sentiment_enabled"] for tag in tags),
+                },
+                sync_status=sync_status,
                 watch_counts=watch_counts,
             ),
         )
@@ -259,6 +304,17 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
     def api_tags() -> dict[str, Any]:
         items = personal.list_tags()
         return {"items": items, "count": len(items)}
+
+    @app.get("/api/tags/status")
+    def api_tag_status() -> dict[str, Any]:
+        return personal.tag_sync_status()
+
+    @app.get("/api/tags/{tag_id}")
+    def api_tag(tag_id: str) -> dict[str, Any]:
+        item = next((item for item in personal.list_tags() if item["id"] == tag_id), None)
+        if item is None:
+            raise HTTPException(status_code=404, detail="标签不存在")
+        return {"item": item}
 
     @app.post("/api/tags", status_code=status.HTTP_201_CREATED)
     def create_tag(payload: TagPayload) -> dict[str, Any]:

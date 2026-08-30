@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,47 @@ def test_independent_tags_merge_local_additions_and_removals(tmp_path: Path) -> 
     config = load_config(config_dir)
 
     assert config.tag_map()["cpo"].members == ("sh600519", "sz000001")
+
+
+def test_generated_tags_load_before_local_overrides(tmp_path: Path) -> None:
+    config_dir = _write_config(tmp_path)
+    (config_dir / "tags.yaml").write_text("tags: []\n", encoding="utf-8")
+    (config_dir / "tags.generated.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "generated_at": "2026-08-30T12:00:00+08:00",
+                "metrics": {"tag_count": 1},
+                "tags": [
+                    {
+                        "id": "auto_sina_concept_game",
+                        "name": "网络游戏",
+                        "category": "concept",
+                        "source": "sina_concept",
+                        "generated": True,
+                        "relationship_enabled": True,
+                        "sentiment_enabled": True,
+                        "members": ["sz002558", "sz002602"],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (config_dir / "tags.local.yaml").write_text(
+        """tags:
+  - id: auto_sina_concept_game
+    remove_members: [sz002602]
+    relationship_enabled: false
+""",
+        encoding="utf-8",
+    )
+
+    config = load_config(config_dir)
+    tag = config.tag_map()["auto_sina_concept_game"]
+
+    assert tag.generated is True
+    assert tag.members == ("sz002558",)
+    assert tag.relationship_enabled is False
+    assert config.tag_catalog_metadata["metrics"]["tag_count"] == 1

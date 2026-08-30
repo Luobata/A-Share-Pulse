@@ -33,6 +33,10 @@
 - 公共基线写在 `config/tags.yaml`，私人增补或纠错写在 `config/tags.local.yaml`。
 - 本地覆盖可用 `members` 全量替换成员，也可用 `add_members`、`remove_members` 做增量维护。
 - 标签必须保留 `category`、`source`、`updated_at`；概念归类可能变化，不能把人工种子描述成交易所官方行业分类。
+- 自动同步目录写入 `config/tags.generated.json`，保留 `taxonomy`、`source_url`、`external_id`、`confidence`、同步状态和来源级错误；该文件可重复生成且不提交 Git。
+- `relationship_enabled` 与 `sentiment_enabled` 是两个独立开关。地域、交易所、上市板块及成员过宽的标签默认不得扩散为 `tag_peer`；后台人工覆盖写入 `tags.local.yaml`。
+- 复盘只加载与当前持仓相交且分析开关启用的自动标签。不得因全市场标签库扩大而无差别抓取全部 A 股分钟线或日线。
+- 第三方概念只作为动态研究口径。交易所披露、申万行业、第三方行业/概念和人工产品标签必须保留各自来源，不得仅按同名静默合并。
 - 标签用于生成可追溯的比较集合，不代表业务相关性强弱或因果关系；新增默认成员应人工核对公司披露。
 
 ### 同板块对比
