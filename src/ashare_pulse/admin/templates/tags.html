@@ -63,7 +63,7 @@
         </div>
         <div class="member-preview">
           {% for member in tag.member_preview %}
-            <span title="{{ member.symbol }}"><strong>{{ member.name }}</strong><small>{{ member.symbol }}</small></span>
+            <a href="/relations/{{ member.symbol }}" title="展开 {{ member.name }} 关联图谱"><strong>{{ member.name }}</strong><small>{{ member.symbol }}</small></a>
           {% endfor %}
           {% if tag.member_count > 6 %}<span>+{{ tag.member_count - 6 }}</span>{% endif %}
         </div>

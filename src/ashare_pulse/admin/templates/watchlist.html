@@ -39,7 +39,7 @@
               </div>
               <small>{{ item.tag_count }} 个标签口径 · {{ item.tag_assignment_count }} 条来源归属 · 优先展示可用于关联归因的行业/概念</small>
             </div>
-            <em>{{ item.shares if item.shares is not none else '—' }} 股</em>
+            <div class="holding-tools"><em>{{ item.shares if item.shares is not none else '—' }} 股</em><a href="/relations/{{ item.symbol }}">关联图谱 ↗</a></div>
           </div>
         {% else %}
           <div class="panel-empty roomy">持仓由 <code>portfolio.local.yaml</code> 管理，目前为空。</div>
@@ -59,6 +59,7 @@
             </div>
             <p>{{ item.note or '暂无研究备注' }}</p>
             <div class="row-actions">
+              <a href="/relations/{{ item.symbol }}">图谱</a>
               <button data-watch-edit data-item='{{ item | tojson }}'>编辑</button>
               <button class="danger" data-watch-delete="{{ item.symbol }}" data-name="{{ item.name }}">移除</button>
             </div>

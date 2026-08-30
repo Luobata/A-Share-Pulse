@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="relation-head reveal">
+    <div>
+      <span class="overline">SEMANTIC RELATION MAP / EVIDENCE SCORE</span>
+      {% if graph %}
+        <h2>{{ graph.root.name }}，<br>放回它的研究坐标里。</h2>
+      {% else %}
+        <h2>选一只股票，<br>展开它的关联坐标。</h2>
+      {% endif %}
+    </div>
+    <form class="security-search" action="/relations" method="get" autocomplete="off" data-security-search-form>
+      <label>
+        <span>股票名称 / 代码</span>
+        <input name="q" value="{{ search_query }}" placeholder="例如 长鑫科技 / 688825" required data-security-search-input aria-autocomplete="list" aria-controls="security-suggestions">
+      </label>
+      <button class="button accent" type="submit">展开图谱 →</button>
+      <div class="security-suggestions" id="security-suggestions" data-security-suggestions hidden></div>
+      {% if search_error %}<p class="search-error">{{ search_error }}</p>{% endif %}
+    </form>
+  </section>
+
+  {% if quick_assets %}
+    <nav class="relation-quick reveal delay-1" aria-label="持仓与关注快捷入口">
+      <span>QUICK START</span>
+      {% for item in quick_assets %}
+        <a href="/relations/{{ item.symbol }}" class="{{ 'is-current' if graph and graph.root.symbol == item.symbol else '' }}">
+          <small>{{ item.kind }}</small><strong>{{ item.name }}</strong><em>{{ item.symbol }}</em>
+        </a>
+      {% endfor %}
+    </nav>
+  {% endif %}
+
+  {% if graph %}
+    <section class="relation-score-note reveal delay-1">
+      <div><span>RELATION SCORE</span><strong>0—100</strong></div>
+      <p><b>关联度是证据分。</b> 它汇总人工确认、同板块、板块 ETF、共享标签和大盘基准，用于排序已登记关系；不是价格相关系数、上涨概率或因果判断。</p>
+      <a href="#score-method">查看口径</a>
+    </section>
+
+    <section class="relation-metrics reveal delay-1">
+      <div><span>CANDIDATES</span><strong>{{ graph.metrics.candidate_count }}</strong><small>全部候选关联标的</small></div>
+      <div><span>ON CANVAS</span><strong>{{ graph.metrics.displayed_count }}</strong><small>当前图中节点</small></div>
+      <div><span>ETF / INDEX</span><strong>{{ graph.metrics.etf_count }}</strong><small>ETF 与宽基</small></div>
+      <div><span>SECTOR / TAG</span><strong>{{ graph.metrics.sector_count }} / {{ graph.metrics.tag_count }}</strong><small>板块与标签枢纽</small></div>
+      <div><span>TRUNCATED</span><strong>{{ graph.metrics.hidden_count }}</strong><small>为可读性暂不绘制</small></div>
+    </section>
+
+    <section class="relation-workbench reveal delay-2">
+      <div class="graph-console">
+        <header class="graph-toolbar">
+          <div class="relation-filters" role="group" aria-label="关联类型筛选">
+            {% for key, label in [('all', '全部'), ('etf', 'ETF'), ('sector', '同板块'), ('tag', '同标签'), ('benchmark', '宽基'), ('manual', '人工')] %}
+              <button type="button" class="{{ 'is-active' if key == 'all' else '' }}" data-relation-filter="{{ key }}">{{ label }} <small>{{ graph.filter_counts[key] }}</small></button>
+            {% endfor %}
+          </div>
+          <label class="score-threshold"><span>最低关联度 <b data-score-threshold-value>0</b></span><input type="range" min="0" max="100" step="5" value="0" data-score-threshold></label>
+        </header>
+
+        <div class="graph-stage" data-relation-graph-stage>
+          <svg data-relation-graph role="img" aria-label="{{ graph.root.name }}关联图谱"></svg>
+          <div class="graph-legend" aria-hidden="true">
+            <span><i class="focus"></i>中心标的</span>
+            <span><i class="sector"></i>行业 / 板块</span>
+            <span><i class="tag"></i>标签</span>
+            <span><i class="etf"></i>ETF / 指数</span>
+            <span><i class="stock"></i>个股</span>
+          </div>
+          <p class="graph-empty" data-graph-empty hidden>当前筛选下没有关联标的。</p>
+        </div>
+        <footer class="graph-caption">
+          <span>节点越大、连线越亮，证据分越高</span>
+          <span>点击节点查看证据；双击个股可换作中心</span>
+        </footer>
+      </div>
+
+      <aside class="relation-inspector" data-relation-inspector>
+        <header><span>NODE / EVIDENCE</span><em>FOCUS</em></header>
+        <div class="inspector-score is-root"><strong>中心</strong><small>当前研究标的</small></div>
+        <h2>{{ graph.root.name }}</h2>
+        <code>{{ graph.root.symbol }}</code>
+        <p>从图中选择一个关联标的，查看关系类型、逐项加分与来源。</p>
+        <div class="inspector-flags">
+          {% if graph.root.is_holding %}<span>持仓</span>{% endif %}
+          {% if graph.root.is_watching %}<span>关注</span>{% endif %}
+        </div>
+      </aside>
+    </section>
+
+    <section class="relation-ledger reveal" id="relation-ledger">
+      <div class="panel-heading">
+        <div><span>RANKED RELATIONSHIPS</span><h2>关联标的证据账簿</h2></div>
+        <small>点击“设为中心”继续展开</small>
+      </div>
+      <div class="relation-table" role="table">
+        <div class="relation-table-head" role="row">
+          <span>关联度</span><span>证券</span><span>关系类型</span><span>主要证据</span><span></span>
+        </div>
+        {% for item in graph.assets %}
+          <article class="relation-table-row" role="row" data-relation-row data-score="{{ item.score }}" data-asset-type="{{ item.asset_type }}" data-relations="{{ item.relation_types | join(' ') }}" data-sources="{{ item.sources | join(' ') }}">
+            <div class="ledger-score {{ item.score_band }}"><strong>{{ item.score }}</strong><small>{{ item.score_label }}</small></div>
+            <div><strong>{{ item.name }}</strong><small>{{ item.symbol }} · {{ 'ETF / 指数' if item.asset_type == 'etf' else 'A股' }}</small></div>
+            <div class="ledger-relations">{% for label in item.relation_labels %}<span>{{ label }}</span>{% endfor %}</div>
+            <div class="ledger-evidence">
+              {% for evidence in item.evidence[:3] %}<span>{{ evidence.label }} <b>+{{ evidence.points }}</b></span>{% endfor %}
+              {% if item.evidence | length > 3 %}<small>另有 {{ item.evidence | length - 3 }} 条证据</small>{% endif %}
+            </div>
+            <a href="/relations/{{ item.symbol }}">设为中心 ↗</a>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="score-method reveal" id="score-method">
+      <div><span>METHODOLOGY / SOP {{ sop_version }}</span><h2>分数回答“为什么关联”，<br>不回答“接下来涨不涨”。</h2></div>
+      <dl>
+        <div><dt>75—100</dt><dd>核心关联</dd></div>
+        <div><dt>55—74</dt><dd>强关联</dd></div>
+        <div><dt>30—54</dt><dd>中关联</dd></div>
+        <div><dt>0—29</dt><dd>观察基准</dd></div>
+      </dl>
+      <p>同名多来源标签会先合并；最强共享标签按完整权重计入，后续共享标签按 0.45 衰减。日内响应、分钟相关性和日 K 相似度仍是独立动态证据，不混入这项静态分数。</p>
+    </section>
+
+    <script type="application/json" id="relation-graph-data">{{ graph | tojson }}</script>
+  {% else %}
+    <section class="relation-empty reveal delay-2">
+      <div class="empty-orbit" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+      <span>NO FOCUS ASSET</span>
+      <h2>图谱需要一个中心标的。</h2>
+      <p>输入 A 股名称或代码，系统会从行业/板块、ETF、独立标签、宽基指数和人工关系中组织可追溯的关联网络。</p>
+    </section>
+  {% endif %}
+{% endblock %}

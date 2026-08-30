@@ -250,6 +250,11 @@
         ordinary.textContent = "目录成员";
         flags.append(ordinary);
       }
+      const graphLink = document.createElement("a");
+      graphLink.className = "member-graph-link";
+      graphLink.href = `/relations/${encodeURIComponent(item.symbol)}`;
+      graphLink.textContent = "图谱 ↗";
+      flags.append(graphLink);
       row.append(ordinal, identity, flags);
       list.append(row);
     });
@@ -320,6 +325,377 @@
     memberState.page += 1;
     loadTagMembers();
   });
+
+  const securitySearchForm = document.querySelector("[data-security-search-form]");
+  const securitySearchInput = securitySearchForm?.querySelector("[data-security-search-input]");
+  const securitySuggestions = securitySearchForm?.querySelector("[data-security-suggestions]");
+  let securitySearchTimer;
+
+  const renderSecuritySuggestions = (items) => {
+    if (!securitySuggestions || !securitySearchInput) return;
+    securitySuggestions.replaceChildren();
+    if (!items.length) {
+      securitySuggestions.hidden = true;
+      return;
+    }
+    items.forEach((item) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const symbol = document.createElement("small");
+      symbol.textContent = item.symbol;
+      option.append(name, symbol);
+      option.addEventListener("click", () => {
+        securitySearchInput.value = item.symbol;
+        securitySuggestions.hidden = true;
+        securitySearchForm.requestSubmit();
+      });
+      securitySuggestions.append(option);
+    });
+    securitySuggestions.hidden = false;
+  };
+
+  securitySearchInput?.addEventListener("input", () => {
+    window.clearTimeout(securitySearchTimer);
+    const query = securitySearchInput.value.trim();
+    if (query.length < 2) {
+      renderSecuritySuggestions([]);
+      return;
+    }
+    securitySearchTimer = window.setTimeout(async () => {
+      try {
+        const result = await requestJson(`/api/securities/search?q=${encodeURIComponent(query)}&limit=10`);
+        renderSecuritySuggestions(result.items);
+      } catch (_) {
+        renderSecuritySuggestions([]);
+      }
+    }, 180);
+  });
+  securitySearchInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && securitySuggestions) securitySuggestions.hidden = true;
+  });
+  document.addEventListener("click", (event) => {
+    if (securitySearchForm && !securitySearchForm.contains(event.target) && securitySuggestions) {
+      securitySuggestions.hidden = true;
+    }
+  });
+
+  const graphDataNode = document.querySelector("#relation-graph-data");
+  if (graphDataNode) {
+    const graph = JSON.parse(graphDataNode.textContent);
+    const graphStage = document.querySelector("[data-relation-graph-stage]");
+    const svg = document.querySelector("[data-relation-graph]");
+    const inspector = document.querySelector("[data-relation-inspector]");
+    const emptyState = document.querySelector("[data-graph-empty]");
+    const thresholdInput = document.querySelector("[data-score-threshold]");
+    const thresholdValue = document.querySelector("[data-score-threshold-value]");
+    const filterButtons = [...document.querySelectorAll("[data-relation-filter]")];
+    const ledgerRows = [...document.querySelectorAll("[data-relation-row]")];
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    let activeFilter = "all";
+    let minimumScore = 0;
+    let selectedSymbol = "";
+    let resizeFrame;
+
+    const svgElement = (tag, attributes = {}) => {
+      const element = document.createElementNS(SVG_NS, tag);
+      Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, String(value)));
+      return element;
+    };
+
+    const relationMatches = (asset, filter) => {
+      const types = new Set(asset.relation_types || []);
+      if (filter === "all") return true;
+      if (filter === "etf") return asset.asset_type === "etf";
+      if (filter === "sector") return types.has("sector_peer") || types.has("sector_etf");
+      if (filter === "tag") return types.has("tag_peer");
+      if (filter === "benchmark") return types.has("market_benchmark");
+      if (filter === "manual") {
+        return types.has("manual_etf") || (asset.sources || []).some((source) => source.endsWith("relationships.local.yaml"));
+      }
+      return true;
+    };
+
+    const visibleAssets = () => graph.assets.filter((asset) => asset.score >= minimumScore && relationMatches(asset, activeFilter));
+
+    const appendText = (parent, tag, text, className) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      element.textContent = text;
+      parent.append(element);
+      return element;
+    };
+
+    const renderRootInspector = () => {
+      if (!inspector) return;
+      inspector.replaceChildren();
+      const header = document.createElement("header");
+      appendText(header, "span", "NODE / EVIDENCE");
+      appendText(header, "em", "FOCUS");
+      inspector.append(header);
+      const score = document.createElement("div");
+      score.className = "inspector-score is-root";
+      appendText(score, "strong", "中心");
+      appendText(score, "small", "当前研究标的");
+      inspector.append(score);
+      appendText(inspector, "h2", graph.root.name);
+      appendText(inspector, "code", graph.root.symbol);
+      appendText(inspector, "p", "从图中选择一个关联标的，查看关系类型、逐项加分与来源。");
+      const flags = document.createElement("div");
+      flags.className = "inspector-flags";
+      if (graph.root.is_holding) appendText(flags, "span", "持仓");
+      if (graph.root.is_watching) appendText(flags, "span", "关注");
+      inspector.append(flags);
+    };
+
+    const renderAssetInspector = (asset) => {
+      if (!inspector) return;
+      inspector.replaceChildren();
+      const header = document.createElement("header");
+      appendText(header, "span", "NODE / EVIDENCE");
+      appendText(header, "em", asset.asset_type === "etf" ? "ETF / INDEX" : "A-SHARE");
+      inspector.append(header);
+
+      const score = document.createElement("div");
+      score.className = `inspector-score ${asset.score_band}`;
+      appendText(score, "strong", String(asset.score));
+      appendText(score, "small", asset.score_label);
+      inspector.append(score);
+      appendText(inspector, "h2", asset.name);
+      appendText(inspector, "code", asset.symbol);
+      appendText(inspector, "p", graph.score_definition.note);
+
+      const relations = document.createElement("div");
+      relations.className = "inspector-relations";
+      (asset.relation_labels || []).forEach((label) => appendText(relations, "span", label));
+      if (asset.is_holding) appendText(relations, "span", "持仓");
+      if (asset.is_watching) appendText(relations, "span", "关注");
+      inspector.append(relations);
+
+      const evidenceList = document.createElement("div");
+      evidenceList.className = "inspector-evidence";
+      (asset.evidence || []).forEach((evidence) => {
+        const row = document.createElement("div");
+        appendText(row, "strong", evidence.label);
+        appendText(row, "b", `+${evidence.points}`);
+        appendText(row, "small", `来源：${evidence.source}`);
+        evidenceList.append(row);
+      });
+      inspector.append(evidenceList);
+
+      if ((asset.notes || []).length) {
+        appendText(inspector, "div", asset.notes.join("；"), "inspector-notes");
+      }
+      const centerLink = document.createElement("a");
+      centerLink.className = "inspector-center-link";
+      centerLink.href = `/relations/${encodeURIComponent(asset.symbol)}`;
+      centerLink.textContent = "以此标的为中心继续展开 ↗";
+      inspector.append(centerLink);
+    };
+
+    const updateLedger = () => {
+      ledgerRows.forEach((row) => {
+        const asset = {
+          score: Number(row.dataset.score || 0),
+          asset_type: row.dataset.assetType,
+          relation_types: (row.dataset.relations || "").split(" ").filter(Boolean),
+          sources: (row.dataset.sources || "").split(" ").filter(Boolean),
+        };
+        row.hidden = asset.score < minimumScore || !relationMatches(asset, activeFilter);
+      });
+    };
+
+    const drawGraph = () => {
+      if (!svg || !graphStage) return;
+      const assets = visibleAssets();
+      if (selectedSymbol && !assets.some((asset) => asset.symbol === selectedSymbol)) {
+        selectedSymbol = "";
+        renderRootInspector();
+      }
+      emptyState.hidden = assets.length > 0;
+      svg.replaceChildren();
+
+      const width = Math.max(320, graphStage.clientWidth);
+      const height = Math.max(480, svg.clientHeight || graphStage.clientHeight);
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      const center = { x: width / 2, y: height / 2 - 6 };
+      const assetIds = new Set(assets.map((asset) => `asset:${asset.symbol}`));
+      const assetEdges = graph.edges.filter((edge) => edge.type !== "taxonomy" && assetIds.has(edge.target));
+      const usedHubIds = new Set(assetEdges.map((edge) => edge.source));
+      const hubs = graph.hubs.filter((hub) => usedHubIds.has(hub.id));
+      const hubIndex = new Map(hubs.map((hub, index) => [hub.id, index]));
+      const positions = new Map([[graph.root.id, center]]);
+      const minimumDimension = Math.min(width, height);
+      const innerRadius = Math.max(90, minimumDimension * .21);
+      const outerRadius = Math.max(160, minimumDimension * .405);
+      const hubAngles = new Map();
+      hubs.forEach((hub, index) => {
+        const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, hubs.length);
+        hubAngles.set(hub.id, angle);
+        positions.set(hub.id, {
+          x: center.x + Math.cos(angle) * innerRadius,
+          y: center.y + Math.sin(angle) * innerRadius,
+        });
+      });
+
+      const groupedAssets = new Map(hubs.map((hub) => [hub.id, []]));
+      assets.forEach((asset) => {
+        const connectedHubs = assetEdges.filter((edge) => edge.target === `asset:${asset.symbol}`).map((edge) => edge.source);
+        const primary = connectedHubs.includes(asset.primary_hub_id) ? asset.primary_hub_id : connectedHubs[0];
+        if (primary) groupedAssets.get(primary)?.push(asset);
+      });
+      hubs.forEach((hub) => {
+        const groupAssets = groupedAssets.get(hub.id) || [];
+        const groupAngle = hubAngles.get(hub.id);
+        const sectorWidth = (Math.PI * 2) / Math.max(1, hubs.length);
+        const twoRings = groupAssets.length > 8;
+        const slotCount = twoRings ? Math.ceil(groupAssets.length / 2) : groupAssets.length;
+        groupAssets.forEach((asset, index) => {
+          const slot = twoRings ? Math.floor(index / 2) : index;
+          const ringOffset = twoRings ? (index % 2 === 0 ? -20 : 24) : 0;
+          const spread = Math.min(Math.PI * 1.65, sectorWidth * .78);
+          const angle = groupAngle + (slot - (slotCount - 1) / 2) * (spread / Math.max(1, slotCount));
+          positions.set(`asset:${asset.symbol}`, {
+            x: center.x + Math.cos(angle) * (outerRadius + ringOffset),
+            y: center.y + Math.sin(angle) * (outerRadius + ringOffset),
+          });
+        });
+      });
+
+      const edgeLayer = svgElement("g", { class: "graph-edges" });
+      const nodeLayer = svgElement("g", { class: "graph-nodes" });
+      svg.append(edgeLayer, nodeLayer);
+      const visibleEdges = [
+        ...graph.edges.filter((edge) => edge.type === "taxonomy" && usedHubIds.has(edge.target)),
+        ...assetEdges,
+      ];
+      visibleEdges.forEach((edge) => {
+        const source = positions.get(edge.source);
+        const target = positions.get(edge.target);
+        if (!source || !target) return;
+        const line = svgElement("line", {
+          x1: source.x,
+          y1: source.y,
+          x2: target.x,
+          y2: target.y,
+          class: `graph-edge ${edge.type === "taxonomy" ? "taxonomy" : "relationship"}${selectedSymbol && edge.target === `asset:${selectedSymbol}` ? " is-highlighted" : ""}`,
+          "data-target": edge.target,
+          "stroke-width": edge.type === "taxonomy" ? 1 : Math.max(.8, edge.score / 36),
+          opacity: edge.type === "taxonomy" ? .6 : Math.max(.24, edge.score / 115),
+        });
+        const title = svgElement("title");
+        title.textContent = edge.label;
+        line.append(title);
+        edgeLayer.append(line);
+      });
+
+      const rootPosition = positions.get(graph.root.id);
+      const rootNode = svgElement("g", {
+        class: "graph-node focus",
+        transform: `translate(${rootPosition.x} ${rootPosition.y})`,
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${graph.root.name}，中心标的`,
+      });
+      rootNode.append(svgElement("circle", { class: "node-ring", r: 38 }));
+      rootNode.append(svgElement("circle", { class: "node-halo", r: 32 }));
+      rootNode.append(svgElement("circle", { class: "node-dot", r: 24 }));
+      const rootLabel = svgElement("text", { class: "node-label", "text-anchor": "middle", y: 47 });
+      rootLabel.textContent = graph.root.name;
+      const rootMeta = svgElement("text", { class: "node-meta", "text-anchor": "middle", y: 60 });
+      rootMeta.textContent = graph.root.symbol;
+      rootNode.append(rootLabel, rootMeta);
+      rootNode.addEventListener("click", () => {
+        selectedSymbol = "";
+        renderRootInspector();
+        drawGraph();
+      });
+      nodeLayer.append(rootNode);
+
+      hubs.forEach((hub) => {
+        const position = positions.get(hub.id);
+        const node = svgElement("g", {
+          class: `graph-node hub ${hub.group}`,
+          transform: `translate(${position.x} ${position.y})`,
+          tabindex: "0",
+        });
+        node.append(svgElement("circle", { class: "node-halo", r: 25 }));
+        node.append(svgElement("circle", { class: "node-dot", r: 17 }));
+        const label = svgElement("text", { class: "node-label", "text-anchor": "middle", y: 31 });
+        label.textContent = hub.label.length > 11 ? `${hub.label.slice(0, 10)}…` : hub.label;
+        const meta = svgElement("text", { class: "node-meta", "text-anchor": "middle", y: 43 });
+        meta.textContent = `${hub.member_count} 成员`;
+        const title = svgElement("title");
+        title.textContent = `${hub.label} · ${hub.subtitle}`;
+        node.append(label, meta, title);
+        nodeLayer.append(node);
+      });
+
+      assets.forEach((asset) => {
+        const position = positions.get(`asset:${asset.symbol}`);
+        if (!position) return;
+        const radius = 6.5 + asset.score / 22;
+        const selected = asset.symbol === selectedSymbol;
+        const node = svgElement("g", {
+          class: `graph-node asset ${asset.asset_type} ${asset.score_band}${selected ? " is-selected" : ""}`,
+          transform: `translate(${position.x} ${position.y})`,
+          tabindex: "0",
+          role: "button",
+          "aria-label": `${asset.name}，关联度 ${asset.score}`,
+        });
+        node.append(svgElement("circle", { class: "node-halo", r: radius + 7 }));
+        node.append(svgElement("circle", { class: "node-dot", r: radius }));
+        const label = svgElement("text", { class: "node-label", "text-anchor": "middle", y: radius + 15 });
+        label.textContent = asset.name.length > 8 ? `${asset.name.slice(0, 7)}…` : asset.name;
+        const meta = svgElement("text", { class: "node-meta", "text-anchor": "middle", y: radius + 27 });
+        meta.textContent = `${asset.score} · ${asset.asset_type === "etf" ? "ETF" : asset.symbol.slice(2)}`;
+        const title = svgElement("title");
+        title.textContent = `${asset.name} · ${asset.score_label} ${asset.score} · ${(asset.relation_labels || []).join(" / ")}`;
+        node.append(label, meta, title);
+        const selectNode = () => {
+          selectedSymbol = asset.symbol;
+          renderAssetInspector(asset);
+          drawGraph();
+        };
+        node.addEventListener("click", selectNode);
+        node.addEventListener("dblclick", () => { window.location.href = `/relations/${encodeURIComponent(asset.symbol)}`; });
+        node.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectNode();
+          }
+        });
+        nodeLayer.append(node);
+      });
+    };
+
+    const refreshGraph = () => {
+      if (thresholdValue) thresholdValue.textContent = String(minimumScore);
+      updateLedger();
+      drawGraph();
+    };
+    filterButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        activeFilter = button.dataset.relationFilter;
+        filterButtons.forEach((item) => item.classList.toggle("is-active", item === button));
+        refreshGraph();
+      });
+    });
+    thresholdInput?.addEventListener("input", () => {
+      minimumScore = Number(thresholdInput.value);
+      refreshGraph();
+    });
+    if (graphStage && "ResizeObserver" in window) {
+      const observer = new ResizeObserver(() => {
+        window.cancelAnimationFrame(resizeFrame);
+        resizeFrame = window.requestAnimationFrame(drawGraph);
+      });
+      observer.observe(graphStage);
+    }
+    renderRootInspector();
+    refreshGraph();
+  }
 
   document.querySelectorAll("[data-report-filter]").forEach((button) => {
     button.addEventListener("click", () => {

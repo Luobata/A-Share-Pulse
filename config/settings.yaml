@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.3.0"
+sop_version: "1.4.0"
 
 tag_catalog:
   # 自动标签过宽时不直接扩散为关联标的，避免“融资融券/制造业”等泛标签稀释归因。
@@ -40,6 +40,37 @@ analysis:
   alignment:
     flat_change_pct: 0.15
     divergence_pct: 1.50
+  relationship_graph:
+    # “关联度”是静态语义证据分，不是价格相关系数或上涨概率。
+    max_asset_nodes: 42
+    max_tag_hubs: 10
+    additional_shared_tag_factor: 0.45
+    multi_source_bonus: 4
+    multi_source_bonus_cap: 8
+    weights:
+      manual: 75
+      sector_etf: 68
+      manual_etf: 75
+      sector_peer: 42
+      market_benchmark: 18
+      tag:
+        industry: 30
+        product: 26
+        personal: 24
+        concept: 20
+        feature: 12
+        region: 6
+        market: 5
+        default: 10
+    confidence_multipliers:
+      high: 1.0
+      medium: 0.85
+      low: 0.65
+      default: 1.0
+    tiers:
+      core: 75
+      strong: 55
+      related: 30
   pattern_cluster:
     minimum_count: 3
     minimum_ratio: 0.15
@@ -100,6 +131,22 @@ analysis:
     fetch_workers: 8
 
 a_share:
+  asset_names:
+    sh510050: 上证50ETF华夏
+    sh510300: 沪深300ETF
+    sh510500: 中证500ETF
+    sh512100: 中证1000ETF南方
+    sz159915: 创业板ETF
+    sh588000: 科创50ETF华夏
+    sh512480: 半导体ETF国联安
+    sz159995: 芯片ETF华夏
+    sz159516: 半导体设备ETF国泰
+    sh561980: 半导体设备ETF招商
+    sh515880: 通信ETF国泰
+    sh515050: 通信ETF华夏
+    sh516010: 游戏ETF国泰
+    sz159869: 游戏ETF华夏
+    sh560710: 船舶ETF富国
   market_etfs:
     - sh510050  # 上证50ETF华夏
     - sh510300  # 沪深300ETF

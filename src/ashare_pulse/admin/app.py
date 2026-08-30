@@ -1,21 +1,27 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from ashare_pulse.admin.archive import REPORT_SLOTS, ReviewArchive
 from ashare_pulse.admin.personal import PersonalConfigStore
+from ashare_pulse.admin.relationship_graph import (
+    build_relationship_graph,
+    search_securities,
+)
 from ashare_pulse.config import load_config
 from ashare_pulse.providers.tencent import normalize_cn_symbol
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+CN_SYMBOL = re.compile(r"^(sh|sz|bj)\d{6}$")
 
 
 class WatchlistPayload(BaseModel):
@@ -186,6 +192,47 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
                 item["name"],
                 item["symbol"],
             ),
+        )
+
+    def normalized_graph_symbol(value: str) -> str:
+        normalized = normalize_cn_symbol(value.strip())
+        if not CN_SYMBOL.fullmatch(normalized):
+            raise ValueError("证券代码必须包含 6 位数字")
+        return normalized
+
+    def relation_quick_assets() -> list[dict[str, Any]]:
+        config = load_config(resolved_config_dir)
+        names = personal.security_name_map()
+        items: dict[str, dict[str, Any]] = {}
+        for holding in config.holdings:
+            symbol = normalize_cn_symbol(holding.symbol)
+            items[symbol] = {
+                "symbol": symbol,
+                "name": holding.name or names.get(symbol, symbol),
+                "kind": "持仓",
+            }
+        for watch in personal.list_watchlist():
+            if not watch["enabled"]:
+                continue
+            symbol = watch["symbol"]
+            items.setdefault(
+                symbol,
+                {
+                    "symbol": symbol,
+                    "name": watch.get("name") or names.get(symbol, symbol),
+                    "kind": "关注",
+                },
+            )
+        return list(items.values())
+
+    def relationship_graph(symbol: str) -> dict[str, Any]:
+        config = load_config(resolved_config_dir)
+        return build_relationship_graph(
+            config,
+            normalized_graph_symbol(symbol),
+            names=personal.security_name_map(),
+            tags=personal.list_tags(),
+            watchlist=personal.list_watchlist(),
         )
 
     @app.exception_handler(ValueError)
@@ -359,6 +406,56 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
             ),
         )
 
+    @app.get("/relations", response_class=HTMLResponse)
+    def relations_index(request: Request, q: str = "") -> HTMLResponse:
+        query = q.strip()
+        search_error = ""
+        if query:
+            resolved: str | None = None
+            try:
+                candidate = normalized_graph_symbol(query)
+                if query.isdigit() or CN_SYMBOL.fullmatch(query.lower()):
+                    resolved = candidate
+            except ValueError:
+                pass
+            if resolved is None:
+                matches = search_securities(personal.security_name_map(), query, limit=1)
+                if matches:
+                    resolved = matches[0]["symbol"]
+            if resolved:
+                return RedirectResponse(url=f"/relations/{resolved}", status_code=303)
+            search_error = "没有找到匹配证券，请输入 6 位代码或更完整的名称。"
+        return templates.TemplateResponse(
+            request,
+            "relations.html",
+            page_context(
+                request,
+                active="relations",
+                title="关联图谱",
+                graph=None,
+                quick_assets=relation_quick_assets(),
+                search_query=query,
+                search_error=search_error,
+            ),
+        )
+
+    @app.get("/relations/{symbol}", response_class=HTMLResponse)
+    def relations_detail(request: Request, symbol: str) -> HTMLResponse:
+        graph = relationship_graph(symbol)
+        return templates.TemplateResponse(
+            request,
+            "relations.html",
+            page_context(
+                request,
+                active="relations",
+                title=f"{graph['root']['name']} 关联图谱",
+                graph=graph,
+                quick_assets=relation_quick_assets(),
+                search_query="",
+                search_error="",
+            ),
+        )
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         days = archive.list_days(limit=1)
@@ -367,6 +464,15 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
             "latest_review_date": days[0]["date"] if days else None,
             "config_dir": str(resolved_config_dir),
         }
+
+    @app.get("/api/securities/search")
+    def api_security_search(q: str = "", limit: int = 12) -> dict[str, Any]:
+        items = search_securities(personal.security_name_map(), q, limit=min(max(1, limit), 30))
+        return {"items": items, "count": len(items)}
+
+    @app.get("/api/relations/{symbol}")
+    def api_relationship_graph(symbol: str) -> dict[str, Any]:
+        return relationship_graph(symbol)
 
     @app.get("/api/reviews")
     def api_reviews(limit: int = 120) -> dict[str, Any]:

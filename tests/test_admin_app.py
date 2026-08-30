@@ -11,14 +11,25 @@ def _app_fixture(tmp_path: Path) -> Path:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "settings.yaml").write_text(
-        "timezone: Asia/Shanghai\ndata_dir: data\nsop_version: '1.3.0'\n",
+        """timezone: Asia/Shanghai
+data_dir: data
+sop_version: '1.4.0'
+a_share:
+  market_etfs: [sh510300]
+  asset_names: {sh510300: 沪深300ETF, sh512480: 半导体ETF国联安}
+""",
         encoding="utf-8",
     )
     (config_dir / "portfolio.yaml").write_text(
-        "holdings: [{symbol: sh600001, name: 持仓样本}]\n",
+        "holdings: [{symbol: sh600001, name: 持仓样本, sectors: [semiconductor]}]\n",
         encoding="utf-8",
     )
-    (config_dir / "sectors.yaml").write_text("sectors: []\n", encoding="utf-8")
+    (config_dir / "sectors.yaml").write_text(
+        """sectors:
+  - {id: semiconductor, name: 半导体, members: [sh600001, sz002558], etfs: [sh512480]}
+""",
+        encoding="utf-8",
+    )
     (config_dir / "relationships.yaml").write_text("relationships: []\n", encoding="utf-8")
     (config_dir / "tags.yaml").write_text(
         """tags:
@@ -115,6 +126,25 @@ def test_admin_pages_and_personal_crud(tmp_path: Path) -> None:
             tag_status = (await client.get("/api/tags/status")).json()
             assert "symbol_names" not in tag_status
 
+            graph_page = await client.get("/relations/sh600001")
+            assert graph_page.status_code == 200
+            assert "关联度是证据分" in graph_page.text
+            assert "半导体ETF国联安" in graph_page.text
+            graph = (await client.get("/api/relations/sh600001")).json()
+            graph_assets = {item["symbol"]: item for item in graph["assets"]}
+            assert graph["root"]["name"] == "持仓样本"
+            assert graph_assets["sz002558"]["score"] == 72
+            assert graph_assets["sh512480"]["score"] == 68
+            assert graph_assets["sh510300"]["score"] == 18
+            security_search = await client.get("/api/securities/search", params={"q": "巨人"})
+            assert security_search.json()["items"][0] == {
+                "symbol": "sz002558",
+                "name": "巨人网络",
+            }
+            graph_redirect = await client.get("/relations", params={"q": "持仓样本"})
+            assert graph_redirect.status_code == 303
+            assert graph_redirect.headers["location"] == "/relations/sh600001"
+
             removed = await client.delete("/api/watchlist/sz002558")
             assert removed.status_code == 204
             assert (await client.get("/api/watchlist")).json()["count"] == 0
@@ -134,5 +164,6 @@ def test_admin_rejects_invalid_symbols_and_dates(tmp_path: Path) -> None:
             )
             assert invalid_symbol.status_code == 422
             assert (await client.get("/api/reviews/not-a-date")).status_code == 422
+            assert (await client.get("/relations/not-a-symbol")).status_code == 422
 
     asyncio.run(scenario())

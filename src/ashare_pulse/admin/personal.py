@@ -128,6 +128,15 @@ class PersonalConfigStore:
             if symbol and str(name).strip()
         }
         config = load_config(self.config_dir)
+        names.update(
+            {
+                _normalized_symbol(symbol): str(name).strip()
+                for symbol, name in config.settings.get("a_share", {})
+                .get("asset_names", {})
+                .items()
+                if symbol and str(name).strip()
+            }
+        )
         for holding in config.holdings:
             if holding.name:
                 names[_normalized_symbol(holding.symbol)] = holding.name
