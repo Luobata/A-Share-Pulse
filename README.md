@@ -92,12 +92,7 @@ uv run ashare-pulse web
 
 后台目前没有登录认证，命令默认只监听 `127.0.0.1`。不要用 `--host 0.0.0.0` 直接暴露到公网；远程使用时应在前面增加带认证和 HTTPS 的反向代理。
 
-Docker Compose 会同时启动调度器和后台，端口仍只绑定本机：
-
-```bash
-docker compose up -d --build
-open http://127.0.0.1:8787
-```
+后台是单进程本地服务，不需要 Docker、Node.js 前端构建或独立数据库服务；按 `Ctrl+C` 即可停止。
 
 ## 更新持仓
 
@@ -258,11 +253,7 @@ uv run ashare-pulse scheduler
 
 若收盘行情所属交易日是周五，16:30 任务在同一份报告内自动追加日 K 周度复盘，无需配置第四个定时任务。
 
-APScheduler 开启了错过任务补跑窗口和单实例保护。电脑休眠或关机期间无法执行，长期运行建议使用常开主机或容器：
-
-```bash
-docker compose up -d --build
-```
+APScheduler 开启了错过任务补跑窗口和单实例保护。电脑休眠或关机期间无法执行；本机常驻时直接保持 `uv run ashare-pulse scheduler` 运行，需要开机自启时可配置系统 `launchd` 或 cron。
 
 ### 系统 cron
 
