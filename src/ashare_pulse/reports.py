@@ -726,6 +726,159 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_taxonomy_audit_report(payload: dict[str, Any]) -> str:
+    summary = payload.get("audit_summary", {})
+    catalog = payload.get("catalog", {})
+    status_label = "需要更新" if summary.get("status") == "needs_update" else "正常"
+    lines = [
+        "# 16:30 标签与图谱巡检",
+        "",
+        f"生成时间：{payload.get('generated_at', '—')}",
+        "",
+        f"SOP版本：{payload.get('sop_version', 'unversioned')}",
+        "",
+        "> 本任务只读检查标签和关联图谱，不会自动覆盖人工标签、板块、ETF或人工关系。",
+        "",
+        "## 巡检结论",
+        "",
+        f"- 状态：**{status_label}**。",
+        (
+            f"- 发现严重问题 {summary.get('critical_count', 0)} 项，"
+            f"一般问题 {summary.get('warning_count', 0)} 项。"
+        ),
+        (
+            f"- 重点标的 {summary.get('focus_count', 0)} 只，其中 "
+            f"{summary.get('focus_needs_update_count', 0)} 只关系覆盖需要补充。"
+        ),
+        (
+            f"- 标签来源 {summary.get('source_count', 0)} 个，其中 "
+            f"{summary.get('source_degraded_count', 0)} 个失败、降级或使用缓存。"
+        ),
+        "",
+        "## 建议动作",
+        "",
+    ]
+    actions = payload.get("recommended_actions", [])
+    if actions:
+        lines.extend(
+            f"- **{item.get('priority', 'P2')} · {_cell(item.get('title', ''))}**："
+            f"{_cell(item.get('detail', ''))}"
+            for item in actions
+        )
+    else:
+        lines.append("暂无建议动作。")
+
+    lines.extend(["", "## 重点标的关系覆盖", ""])
+    focus_rows = [
+        [
+            item.get("name"),
+            item.get("symbol"),
+            item.get("role"),
+            "需更新" if item.get("status") == "needs_update" else "正常",
+            "、".join(item.get("sector_names", [])) or "—",
+            item.get("relationship_tag_count", 0),
+            item.get("theme_etf_count", 0),
+            item.get("peer_count", 0),
+            "、".join(item.get("issues", [])) or "—",
+        ]
+        for item in payload.get("focus_assets", [])
+    ]
+    lines.extend(
+        _markdown_table(
+            ["名称", "代码", "身份", "状态", "板块", "关联标签", "主题ETF", "同行标的", "问题"],
+            focus_rows,
+        )
+    )
+
+    lines.extend(
+        [
+            "",
+            "## 标签目录",
+            "",
+            (
+                f"- 最近同步：{catalog.get('generated_at') or '尚未同步'}；距巡检日 "
+                f"{catalog.get('age_days') if catalog.get('age_days') is not None else '—'} 天。"
+            ),
+            (
+                f"- 自动标签 {catalog.get('tag_count', 0)} 个；当前启用标签 "
+                f"{catalog.get('effective_enabled_tag_count', 0)} 个；允许生成关系的标签 "
+                f"{catalog.get('relationship_enabled_tag_count', 0)} 个。"
+            ),
+            (
+                f"- 全A标签覆盖：{catalog.get('tagged_symbol_count', 0)}/"
+                f"{catalog.get('universe_symbol_count', 0)} "
+                f"（{_fmt_number(catalog.get('tagged_coverage_pct'))}%）；"
+                f"名称覆盖 {_fmt_number(catalog.get('name_coverage_pct'))}%。"
+            ),
+            "",
+            "## 来源状态",
+            "",
+        ]
+    )
+    source_rows = [
+        [
+            item.get("label"),
+            item.get("status"),
+            "是" if item.get("complete") else "否",
+            item.get("tag_count", 0),
+            item.get("membership_count", 0),
+            item.get("preserved_tag_count", 0),
+            item.get("error_count", 0),
+        ]
+        for item in payload.get("sources", [])
+    ]
+    lines.extend(
+        _markdown_table(
+            ["来源", "状态", "完整", "标签", "成员关系", "保留缓存", "错误"],
+            source_rows,
+        )
+    )
+
+    lines.extend(["", "## 发现项", ""])
+    severity_labels = {"critical": "严重", "warning": "一般", "info": "提示"}
+    finding_rows = [
+        [
+            severity_labels.get(item.get("severity"), item.get("severity", "—")),
+            item.get("scope"),
+            item.get("title"),
+            item.get("detail"),
+            "；".join(item.get("examples", [])) or "—",
+            item.get("action"),
+        ]
+        for item in payload.get("findings", [])
+    ]
+    lines.extend(
+        _markdown_table(["级别", "范围", "问题", "详情", "示例", "处理建议"], finding_rows)
+    )
+
+    methodology = payload.get("methodology", {})
+    lines.extend(
+        [
+            "",
+            "## 巡检口径",
+            "",
+            f"- 运行方式：{methodology.get('mode', '只读巡检')}。",
+            (
+                f"- 自动目录最长 {methodology.get('catalog_max_age_days', '—')} 天；"
+                f"人工标签最长 {methodology.get('manual_tag_max_age_days', '—')} 天未复核。"
+            ),
+            (
+                f"- 全A标签覆盖率至少 {methodology.get('minimum_catalog_coverage_pct', '—')}%；"
+                f"名称覆盖率至少 {methodology.get('minimum_name_coverage_pct', '—')}%。"
+            ),
+            (
+                "- 每只重点标的至少 "
+                f"{methodology.get('minimum_relationship_tags_per_focus', '—')} 个可关联标签、"
+                f"{methodology.get('minimum_theme_peers_per_focus', '—')} 个同行/同标签标的、"
+                f"{methodology.get('minimum_sector_etfs_per_focus', '—')} 只主题ETF。"
+            ),
+            "- 宽基指数是对照基准，不计入主题ETF数量。",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 class ReportWriter:
     def __init__(self, reports_dir: Path) -> None:
         self.reports_dir = reports_dir

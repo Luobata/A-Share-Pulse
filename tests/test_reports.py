@@ -2,7 +2,11 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ashare_pulse.reports import ReportWriter, render_a_share_report
+from ashare_pulse.reports import (
+    ReportWriter,
+    render_a_share_report,
+    render_taxonomy_audit_report,
+)
 
 
 def test_report_writer_can_archive_by_market_session_date(tmp_path: Path) -> None:
@@ -40,6 +44,85 @@ def test_a_share_report_marks_stale_market_snapshot() -> None:
     assert "SOP版本：unversioned" in report
     assert "行情时间：2026-08-28T16:15:00+08:00" in report
     assert "运行时间与行情交易日不同" in report
+
+
+def test_taxonomy_audit_report_renders_findings_and_read_only_boundary() -> None:
+    payload = {
+        "generated_at": "2026-08-30T16:30:00+08:00",
+        "sop_version": "1.5.0",
+        "audit_summary": {
+            "status": "needs_update",
+            "critical_count": 0,
+            "warning_count": 1,
+            "focus_count": 1,
+            "focus_needs_update_count": 1,
+            "source_count": 1,
+            "source_degraded_count": 1,
+        },
+        "catalog": {
+            "generated_at": "2026-08-30T16:00:00+08:00",
+            "age_days": 0,
+            "tag_count": 10,
+            "effective_enabled_tag_count": 12,
+            "relationship_enabled_tag_count": 8,
+            "tagged_symbol_count": 100,
+            "universe_symbol_count": 100,
+            "tagged_coverage_pct": 100,
+            "name_coverage_pct": 99,
+        },
+        "recommended_actions": [{"priority": "P1", "title": "刷新目录", "detail": "重新同步"}],
+        "focus_assets": [
+            {
+                "name": "样本股",
+                "symbol": "sh600001",
+                "role": "持仓",
+                "status": "needs_update",
+                "sector_names": ["芯片"],
+                "relationship_tag_count": 2,
+                "theme_etf_count": 0,
+                "peer_count": 5,
+                "issues": ["缺少主题ETF"],
+            }
+        ],
+        "sources": [
+            {
+                "label": "概念源",
+                "status": "cached",
+                "complete": False,
+                "tag_count": 10,
+                "membership_count": 100,
+                "preserved_tag_count": 10,
+                "error_count": 1,
+            }
+        ],
+        "findings": [
+            {
+                "severity": "warning",
+                "scope": "关注/持仓图谱",
+                "title": "关系覆盖不完整",
+                "detail": "1只需要补充",
+                "examples": ["样本股：缺少主题ETF"],
+                "action": "人工补齐",
+            }
+        ],
+        "methodology": {
+            "mode": "只读巡检，不自动修改",
+            "catalog_max_age_days": 7,
+            "manual_tag_max_age_days": 120,
+            "minimum_catalog_coverage_pct": 98,
+            "minimum_name_coverage_pct": 95,
+            "minimum_relationship_tags_per_focus": 1,
+            "minimum_theme_peers_per_focus": 3,
+            "minimum_sector_etfs_per_focus": 1,
+        },
+    }
+
+    report = render_taxonomy_audit_report(payload)
+
+    assert "# 16:30 标签与图谱巡检" in report
+    assert "只读检查标签和关联图谱" in report
+    assert "| 样本股 | sh600001 | 持仓 | 需更新 | 芯片 | 2 | 0 | 5 | 缺少主题ETF |" in report
+    assert "| 一般 | 关注/持仓图谱 | 关系覆盖不完整 |" in report
 
 
 def test_a_share_report_renders_weekly_sector_metrics() -> None:

@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.4.0"
+sop_version: "1.5.0"
 
 tag_catalog:
   # 自动标签过宽时不直接扩散为关联标的，避免“融资融券/制造业”等泛标签稀释归因。
@@ -18,6 +18,9 @@ scheduler:
   close:
     time: "16:30"
     days: "mon-fri"
+  taxonomy_audit:
+    time: "16:30"
+    days: "mon-sun"
   misfire_grace_seconds: 3600
 
 analysis:
@@ -71,6 +74,16 @@ analysis:
       core: 75
       strong: 55
       related: 30
+  taxonomy_audit:
+    # 每日只读巡检；发现问题后生成建议，不自动修改标签、板块、ETF或人工关系。
+    generated_catalog_max_age_days: 7
+    manual_tag_max_age_days: 120
+    minimum_catalog_coverage_pct: 98
+    minimum_name_coverage_pct: 95
+    minimum_relationship_tags_per_focus: 1
+    minimum_theme_peers_per_focus: 3
+    minimum_sector_etfs_per_focus: 1
+    max_examples_per_finding: 8
   pattern_cluster:
     minimum_count: 3
     minimum_ratio: 0.15

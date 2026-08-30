@@ -503,7 +503,7 @@ a {
 
 .node-strip {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   margin-top: 18px;
   border: 1px solid var(--line);
 }
@@ -533,7 +533,7 @@ a {
 .node-card > b { color: var(--paper-muted); font-family: var(--data); font-size: 8px; letter-spacing: 0.15em; }
 
 .review-playbook { margin-top: 18px; border: 1px solid var(--line); background: rgba(13, 23, 27, 0.58); }
-.playbook-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.playbook-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .playbook-card { min-width: 0; padding: 24px 22px 22px; border-right: 1px solid var(--line); background: linear-gradient(145deg, rgba(116,201,194,.035), transparent 52%); }
 .playbook-card:last-child { border-right: 0; }
 .playbook-card header { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; }
@@ -980,6 +980,9 @@ a {
   :root { --rail: 210px; }
   .side-rail { padding-inline: 18px; }
   .primary-nav a::before { left: -19px; }
+  .node-strip, .playbook-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .node-card:nth-child(2n), .playbook-card:nth-child(2n) { border-right: 0; }
+  .node-card:nth-child(-n+2), .playbook-card:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
   .node-card { grid-template-columns: 55px 14px 1fr; }
   .node-card > b { display: none; }
   .playbook-card { padding-inline: 17px; }

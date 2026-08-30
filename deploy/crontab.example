@@ -1,5 +1,7 @@
 # Replace /absolute/path/A-Share-Pulse with the real checkout path.
-# The scripts themselves validate A-share trading days.
+# The review scripts themselves validate A-share trading days. The audit runs every day.
 0 9 * * * cd /absolute/path/A-Share-Pulse && uv run ashare-pulse run morning >> data/cron.log 2>&1
 0 14 * * 1-5 cd /absolute/path/A-Share-Pulse && uv run ashare-pulse run intraday >> data/cron.log 2>&1
-30 16 * * 1-5 cd /absolute/path/A-Share-Pulse && uv run ashare-pulse run close >> data/cron.log 2>&1
+# Keep the two weekday 16:30 jobs in one shell so they run serially; audit still runs if close fails.
+30 16 * * 1-5 cd /absolute/path/A-Share-Pulse && (uv run ashare-pulse run close; uv run ashare-pulse run taxonomy-audit) >> data/cron.log 2>&1
+30 16 * * 0,6 cd /absolute/path/A-Share-Pulse && uv run ashare-pulse run taxonomy-audit >> data/cron.log 2>&1

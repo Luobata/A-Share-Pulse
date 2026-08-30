@@ -13,7 +13,7 @@ def _app_fixture(tmp_path: Path) -> Path:
     (config_dir / "settings.yaml").write_text(
         """timezone: Asia/Shanghai
 data_dir: data
-sop_version: '1.4.0'
+sop_version: '1.5.0'
 a_share:
   market_etfs: [sh510300]
   asset_names: {sh510300: 沪深300ETF, sh512480: 半导体ETF国联安}
@@ -73,6 +73,8 @@ def test_admin_pages_and_personal_crud(tmp_path: Path) -> None:
             assert "研究总览" in dashboard
             assert "每个节点要做什么、看到哪里" in dashboard
             assert "截至 14:00 的分钟线" in dashboard
+            assert "/ 4 节点" in dashboard
+            assert "标签与图谱巡检" in dashboard
             assert (await client.get("/reviews")).status_code == 200
             assert (await client.get("/reviews/2026-08-28")).status_code == 200
             combined = await client.get("/reviews/2026-08-28/combined.md")

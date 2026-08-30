@@ -15,14 +15,14 @@
           <em>{{ latest.weekday }}</em>
         </div>
         <div class="hero-summary">
-          <p>三个固定观察窗被收拢到同一个交易日账簿中，保留原始报告与结构化 JSON。</p>
+          <p>四个固定观察节点被收拢到同一个日期账簿中，保留原始报告与结构化 JSON。</p>
           <a class="text-link" href="/reviews/{{ latest.date }}">打开当日合辑 <span>↗</span></a>
         </div>
       </article>
 
       <aside class="pulse-meter" style="--completion: {{ latest.completion_pct }}deg">
         <div class="meter-ring" style="--progress: {{ latest.completion_pct * 3.6 }}deg">
-          <div><strong>{{ latest.report_count }}</strong><span>/ 3 节点</span></div>
+          <div><strong>{{ latest.report_count }}</strong><span>/ {{ report_slot_count }} 节点</span></div>
         </div>
         <dl>
           <div><dt>覆盖率</dt><dd>{{ latest.completion_pct }}%</dd></div>

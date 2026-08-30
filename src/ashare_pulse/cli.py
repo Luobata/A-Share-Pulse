@@ -24,7 +24,7 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="立即执行一个任务")
-    run_parser.add_argument("target", choices=["morning", "intraday", "close"])
+    run_parser.add_argument("target", choices=["morning", "intraday", "close", "taxonomy-audit"])
     run_parser.add_argument(
         "--force",
         action="store_true",
@@ -206,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
         jobs = PulseJobs(config)
         if args.target == "morning":
             result = jobs.run_morning()
+        elif args.target == "taxonomy-audit":
+            result = jobs.run_taxonomy_audit()
         else:
             result = jobs.run_review(args.target, force=args.force)
         print(f"任务: {result.job_name}")

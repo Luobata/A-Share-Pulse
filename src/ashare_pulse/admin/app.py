@@ -109,6 +109,7 @@ def create_app(config_dir: str | Path | None = None) -> FastAPI:
             "page_title": title,
             "sop_version": str(config.settings.get("sop_version", "—")),
             "timezone": config.timezone,
+            "report_slot_count": len(REPORT_SLOTS),
             **values,
         }
 

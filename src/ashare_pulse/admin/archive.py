@@ -43,6 +43,17 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "data_cutoff": "当日收盘快照、完整分钟线与完整日 K",
         "expected_checks": ("涨停动作链", "标签与板块情绪", "日 K 相似", "周五周度复盘"),
     },
+    {
+        "key": "taxonomy_audit",
+        "slug": "1630-taxonomy-audit",
+        "time": "16:30",
+        "title": "标签与图谱巡检",
+        "eyebrow": "GOVERNANCE",
+        "expected_action": "只读检查标签新鲜度、来源降级与重点标的关系覆盖",
+        "expected_scope": "全量标签目录、公开来源、全部持仓与关注、板块、主题ETF及人工关系",
+        "data_cutoff": "当前本地配置与最近一次自动标签同步目录",
+        "expected_checks": ("目录时效与覆盖率", "来源失败 / 缓存", "标签元数据", "图谱缺口"),
+    },
 )
 
 _DATE_DIRECTORY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -102,7 +113,7 @@ class ReviewArchive:
             reverse=True,
         )
 
-    def _node(self, directory: Path, slot: dict[str, str], *, include_body: bool) -> dict[str, Any]:
+    def _node(self, directory: Path, slot: dict[str, Any], *, include_body: bool) -> dict[str, Any]:
         markdown_path = directory / f"{slot['slug']}.md"
         json_path = directory / f"{slot['slug']}.json"
         exists = markdown_path.exists() or json_path.exists()
@@ -110,6 +121,13 @@ class ReviewArchive:
         errors = payload.get("errors", [])
         if not isinstance(errors, list):
             errors = [str(errors)]
+        audit_summary = payload.get("audit_summary", {})
+        if not isinstance(audit_summary, dict):
+            audit_summary = {}
+        audit_issue_count = int(audit_summary.get("critical_count") or 0) + int(
+            audit_summary.get("warning_count") or 0
+        )
+        warning_count = len(errors) + audit_issue_count
         generated_at = payload.get("generated_at")
         market = payload.get("market", {}) if isinstance(payload.get("market"), dict) else {}
         sentiment = payload.get("daily_sentiment", {})
@@ -127,9 +145,12 @@ class ReviewArchive:
         return {
             **slot,
             "exists": exists,
-            "status": "warning" if exists and errors else ("success" if exists else "missing"),
-            "warning_count": len(errors),
+            "status": (
+                "warning" if exists and warning_count else ("success" if exists else "missing")
+            ),
+            "warning_count": warning_count,
             "errors": errors,
+            "audit_status": audit_summary.get("status"),
             "generated_at": generated_at,
             "market_change_pct": _number(market.get("change_pct_median")),
             "sentiment_score": _number(sentiment_market.get("score")),
@@ -155,8 +176,8 @@ class ReviewArchive:
             return None
         generated_values = [str(node["generated_at"]) for node in existing if node["generated_at"]]
         close_or_latest = next(
-            (node for node in reversed(nodes) if node["exists"]),
-            existing[-1],
+            (node for node in nodes if node["key"] == "close" and node["exists"]),
+            next((node for node in reversed(nodes) if node["exists"]), existing[-1]),
         )
         return {
             "date": validated,

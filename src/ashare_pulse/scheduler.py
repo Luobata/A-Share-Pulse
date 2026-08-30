@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -38,12 +39,16 @@ def build_scheduler(config: AppConfig, jobs: PulseJobs | None = None) -> Blockin
     job_runner = jobs or PulseJobs(config)
     schedule_settings = config.settings.get("scheduler", {})
     grace = int(schedule_settings.get("misfire_grace_seconds", 3600))
-    scheduler = BlockingScheduler(timezone=config.timezone)
+    scheduler = BlockingScheduler(
+        timezone=config.timezone,
+        executors={"default": ThreadPoolExecutor(max_workers=1)},
+    )
 
     definitions: list[tuple[str, Callable[[], JobResult]]] = [
         ("morning", job_runner.run_morning),
         ("intraday", lambda: job_runner.run_review("intraday")),
         ("close", lambda: job_runner.run_review("close")),
+        ("taxonomy_audit", job_runner.run_taxonomy_audit),
     ]
     for name, callback in definitions:
         item = schedule_settings.get(name, {})

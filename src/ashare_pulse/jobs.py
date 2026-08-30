@@ -6,18 +6,26 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ashare_pulse.admin.personal import PersonalConfigStore
 from ashare_pulse.analysis.a_share_review import AShareReviewAnalyzer
+from ashare_pulse.analysis.taxonomy_audit import audit_taxonomy_and_graph
 from ashare_pulse.analysis.us_overnight import USOvernightAnalyzer
 from ashare_pulse.calendar import is_a_share_session
-from ashare_pulse.config import AppConfig
+from ashare_pulse.config import AppConfig, load_config
 from ashare_pulse.providers.akshare import AkshareProvider
 from ashare_pulse.providers.news import GoogleNewsRSSProvider
 from ashare_pulse.providers.tencent import TencentQuoteProvider
 from ashare_pulse.providers.tencent_history import TencentDailyHistoryProvider
 from ashare_pulse.providers.tencent_minute import TencentMinuteProvider
 from ashare_pulse.providers.tencent_us import TencentUSQuoteProvider
-from ashare_pulse.reports import ReportWriter, render_a_share_report, render_us_report
+from ashare_pulse.reports import (
+    ReportWriter,
+    render_a_share_report,
+    render_taxonomy_audit_report,
+    render_us_report,
+)
 from ashare_pulse.storage import PulseRepository
+from ashare_pulse.tag_sync import read_generated_catalog
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +141,52 @@ class PulseJobs:
                     metadata={"warning_count": len(payload.get("errors", []))},
                 )
                 return JobResult(run_id, phase, "success", report_path)
+            except Exception as exc:
+                repository.finish_job(
+                    run_id,
+                    finished_at=self._now(),
+                    status="failed",
+                    error=str(exc),
+                )
+                raise
+
+    def run_taxonomy_audit(self) -> JobResult:
+        job_name = "taxonomy_audit"
+        run_id = str(uuid.uuid4())
+        started_at = self._now()
+        config = load_config(self.config.config_dir)
+        with PulseRepository(config.database_path) as repository:
+            repository.start_job(run_id, job_name, started_at)
+            try:
+                store = PersonalConfigStore(config.config_dir)
+                payload = audit_taxonomy_and_graph(
+                    config,
+                    generated_catalog=read_generated_catalog(config.config_dir),
+                    watchlist=store.list_watchlist(),
+                    generated_at=started_at,
+                )
+                markdown = render_taxonomy_audit_report(payload)
+                report_path, _ = ReportWriter(config.reports_dir).write(
+                    slug="1630-taxonomy-audit",
+                    generated_at=started_at,
+                    markdown=markdown,
+                    payload=payload,
+                    output_date=started_at.date(),
+                )
+                summary = payload.get("audit_summary", {})
+                repository.finish_job(
+                    run_id,
+                    finished_at=self._now(),
+                    status="success",
+                    report_path=str(report_path),
+                    metadata={
+                        "audit_status": summary.get("status"),
+                        "critical_count": summary.get("critical_count", 0),
+                        "warning_count": summary.get("warning_count", 0),
+                        "focus_needs_update_count": summary.get("focus_needs_update_count", 0),
+                    },
+                )
+                return JobResult(run_id, job_name, "success", report_path)
             except Exception as exc:
                 repository.finish_job(
                     run_id,

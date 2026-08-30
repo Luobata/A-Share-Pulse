@@ -47,12 +47,28 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
             "daily_sentiment": {"market": {"aggregate": {"score": 25, "label": "偏强"}}},
         },
     )
+    _report(
+        reports_dir,
+        "2026-08-28",
+        "1630-taxonomy-audit",
+        markdown="# 标签与图谱巡检\n\n需要人工更新。",
+        payload={
+            "generated_at": "2026-08-28T16:31:00+08:00",
+            "errors": [],
+            "audit_summary": {
+                "status": "needs_update",
+                "critical_count": 1,
+                "warning_count": 1,
+            },
+        },
+    )
     archive = ReviewArchive(reports_dir)
 
     days = archive.list_days()
     assert len(days) == 1
-    assert days[0]["report_count"] == 2
-    assert days[0]["warning_count"] == 1
+    assert days[0]["report_count"] == 3
+    assert days[0]["completion_pct"] == 75
+    assert days[0]["warning_count"] == 3
     assert days[0]["market_change_pct"] == 1.25
     assert days[0]["sentiment_label"] == "偏强"
 
@@ -62,10 +78,13 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
     assert "<script>" not in morning_html
     assert "&lt;script&gt;" in morning_html
     assert "<table>" in detail["nodes"][2]["markdown_html"]
+    assert detail["nodes"][3]["status"] == "warning"
+    assert detail["nodes"][3]["audit_status"] == "needs_update"
 
     combined = archive.combined_markdown("2026-08-28")
     assert "09:00 · 隔夜与开盘前" in combined
     assert "16:30 · 收盘复盘" in combined
+    assert "16:30 · 标签与图谱巡检" in combined
     assert "14:00 · 盘中粗复盘" not in combined
 
 
