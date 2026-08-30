@@ -19,7 +19,26 @@
           <div class="asset-row holding-row">
             <span class="market-badge">{{ item.symbol[0:2] | upper }}</span>
             <div><strong>{{ item.name or item.symbol }}</strong><small>{{ item.symbol }}</small></div>
-            <div class="asset-tags">{% for sector in item.sectors %}<span>{{ sector }}</span>{% endfor %}</div>
+            <div class="holding-taxonomy">
+              <div class="taxonomy-line">
+                <b>板块</b>
+                <div class="asset-tags sector-tags">
+                  {% for sector in item.sectors %}<span>{{ sector }}</span>{% endfor %}
+                </div>
+              </div>
+              <div class="taxonomy-line">
+                <b>标签</b>
+                <div class="asset-tags holding-tags">
+                  {% for tag in item.tag_details[:8] %}
+                    <a href="/tags?q={{ tag.name | urlencode }}" title="{{ tag.taxonomy or tag.source }} · {{ tag.category }}">{{ tag.name }}{% if tag.source_count > 1 %}<sup>×{{ tag.source_count }}</sup>{% endif %}</a>
+                  {% else %}
+                    <span class="muted">暂无标签</span>
+                  {% endfor %}
+                  {% if item.tag_count > 8 %}<span class="tag-overflow">+{{ item.tag_count - 8 }}</span>{% endif %}
+                </div>
+              </div>
+              <small>{{ item.tag_count }} 个标签口径 · {{ item.tag_assignment_count }} 条来源归属 · 优先展示可用于关联归因的行业/概念</small>
+            </div>
             <em>{{ item.shares if item.shares is not none else '—' }} 股</em>
           </div>
         {% else %}

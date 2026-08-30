@@ -9,13 +9,17 @@ from typing import Any
 import markdown
 from markupsafe import escape
 
-REPORT_SLOTS: tuple[dict[str, str], ...] = (
+REPORT_SLOTS: tuple[dict[str, Any], ...] = (
     {
         "key": "morning",
         "slug": "0900-us-overnight",
         "time": "09:00",
         "title": "隔夜与开盘前",
         "eyebrow": "OVERNIGHT",
+        "expected_action": "检索隔夜变化，归档量能与资讯入口",
+        "expected_scope": "美股四类指数代理、科技与半导体主题；主题可继续配置扩展",
+        "data_cutoff": "上一美股交易日完整收盘",
+        "expected_checks": ("指数与主题涨跌", "放量 / 缩量", "新闻检索"),
     },
     {
         "key": "intraday",
@@ -23,6 +27,10 @@ REPORT_SLOTS: tuple[dict[str, str], ...] = (
         "time": "14:00",
         "title": "盘中粗复盘",
         "eyebrow": "INTRADAY",
+        "expected_action": "扫描持仓动作，比较板块与关联标的响应",
+        "expected_scope": "全部持仓、同板块个股、标签标的、主题 ETF 与六类宽基基准",
+        "data_cutoff": "截至 14:00 的分钟线；日 K 只到前一完整交易日",
+        "expected_checks": ("涨跌与量能", "数字高点", "拉升 / 反转 / 领先", "前日均线情绪"),
     },
     {
         "key": "close",
@@ -30,6 +38,10 @@ REPORT_SLOTS: tuple[dict[str, str], ...] = (
         "time": "16:30",
         "title": "收盘复盘",
         "eyebrow": "CLOSE",
+        "expected_action": "按收盘数据重算全链路，并形成可归档结论",
+        "expected_scope": "盘中全范围 + 当日完整日 K；周五追加 5 / 20 日级别复盘",
+        "data_cutoff": "当日收盘快照、完整分钟线与完整日 K",
+        "expected_checks": ("涨停动作链", "标签与板块情绪", "日 K 相似", "周五周度复盘"),
     },
 )
 

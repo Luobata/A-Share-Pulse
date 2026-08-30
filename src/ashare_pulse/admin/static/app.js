@@ -202,6 +202,125 @@
     });
   });
 
+  const memberDialog = document.querySelector("#tag-members-dialog");
+  const memberState = { tagId: "", query: "", page: 1, pageCount: 1 };
+
+  const renderMemberRows = (items) => {
+    const list = memberDialog?.querySelector("[data-member-list]");
+    if (!list) return;
+    list.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "member-empty";
+      empty.textContent = "没有匹配的个股。";
+      list.append(empty);
+      return;
+    }
+    items.forEach((item, index) => {
+      const row = document.createElement("div");
+      row.className = "member-row";
+
+      const ordinal = document.createElement("span");
+      ordinal.className = "member-ordinal";
+      ordinal.textContent = String((memberState.page - 1) * 80 + index + 1).padStart(3, "0");
+
+      const identity = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const symbol = document.createElement("small");
+      symbol.textContent = item.symbol;
+      identity.append(name, symbol);
+
+      const flags = document.createElement("div");
+      flags.className = "member-flags";
+      if (item.is_holding) {
+        const holding = document.createElement("span");
+        holding.className = "is-holding";
+        holding.textContent = "持仓";
+        flags.append(holding);
+      }
+      if (item.is_watching) {
+        const watching = document.createElement("span");
+        watching.textContent = "关注";
+        flags.append(watching);
+      }
+      if (!flags.childElementCount) {
+        const ordinary = document.createElement("span");
+        ordinary.className = "is-ordinary";
+        ordinary.textContent = "目录成员";
+        flags.append(ordinary);
+      }
+      row.append(ordinal, identity, flags);
+      list.append(row);
+    });
+  };
+
+  const loadTagMembers = async () => {
+    if (!memberDialog || !memberState.tagId) return;
+    const list = memberDialog.querySelector("[data-member-list]");
+    const previous = memberDialog.querySelector("[data-member-prev]");
+    const next = memberDialog.querySelector("[data-member-next]");
+    list.innerHTML = '<p class="member-empty">正在读取标签成分……</p>';
+    previous.disabled = true;
+    next.disabled = true;
+    try {
+      const params = new URLSearchParams({
+        q: memberState.query,
+        page: String(memberState.page),
+        page_size: "80",
+      });
+      const result = await requestJson(`/api/tags/${encodeURIComponent(memberState.tagId)}/members?${params}`);
+      memberState.page = result.page;
+      memberState.pageCount = result.page_count;
+      memberDialog.querySelector("[data-member-title]").textContent = result.tag.name;
+      memberDialog.querySelector("[data-member-meta]").textContent = `${result.tag.taxonomy || result.tag.source || "研究标签"} · 全量 ${result.tag.member_count} 只`;
+      memberDialog.querySelector("[data-member-count]").textContent = `${result.count} 只`;
+      memberDialog.querySelector("[data-member-page]").textContent = `${result.page} / ${result.page_count}`;
+      previous.disabled = result.page <= 1;
+      next.disabled = result.page >= result.page_count;
+      renderMemberRows(result.items);
+    } catch (error) {
+      list.innerHTML = "";
+      const message = document.createElement("p");
+      message.className = "member-empty is-error";
+      message.textContent = error.message;
+      list.append(message);
+    }
+  };
+
+  document.querySelectorAll("[data-tag-members]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!memberDialog) return;
+      memberState.tagId = button.dataset.tagMembers;
+      memberState.query = "";
+      memberState.page = 1;
+      memberState.pageCount = 1;
+      memberDialog.querySelector("[data-member-search]").value = "";
+      memberDialog.showModal();
+      loadTagMembers();
+    });
+  });
+
+  let memberSearchTimer;
+  memberDialog?.querySelector("[data-member-search]")?.addEventListener("input", (event) => {
+    window.clearTimeout(memberSearchTimer);
+    memberSearchTimer = window.setTimeout(() => {
+      memberState.query = event.target.value.trim();
+      memberState.page = 1;
+      loadTagMembers();
+    }, 220);
+  });
+  memberDialog?.querySelector("[data-member-prev]")?.addEventListener("click", () => {
+    if (memberState.page <= 1) return;
+    memberState.page -= 1;
+    loadTagMembers();
+  });
+  memberDialog?.querySelector("[data-member-next]")?.addEventListener("click", () => {
+    if (memberState.page >= memberState.pageCount) return;
+    memberState.page += 1;
+    loadTagMembers();
+  });
+
   document.querySelectorAll("[data-report-filter]").forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.dataset.reportFilter;

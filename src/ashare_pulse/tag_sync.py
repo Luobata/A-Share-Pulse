@@ -94,7 +94,7 @@ def generated_catalog_path(config_dir: str | Path) -> Path:
 def read_generated_catalog(config_dir: str | Path) -> dict[str, Any]:
     path = generated_catalog_path(config_dir)
     if not path.exists():
-        return {"schema_version": 1, "tags": [], "sources": []}
+        return {"schema_version": 1, "tags": [], "sources": [], "symbol_names": {}}
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -970,7 +970,17 @@ def sync_tag_catalog(
         lambda: _tencent_universe_source(updated_at=updated_at, settings=settings),
     )
     outcomes.append(tencent)
-    universe_names = {**tencent.symbols, **official.symbols}
+    fetched_universe_names = {**tencent.symbols, **official.symbols}
+    previous_universe_names = {
+        str(symbol): str(name)
+        for symbol, name in previous.get("symbol_names", {}).items()
+        if symbol and name
+    }
+    universe_names = (
+        fetched_universe_names
+        if official.complete and tencent.complete
+        else {**previous_universe_names, **fetched_universe_names}
+    )
     universe = set(universe_names)
 
     if include_sina:
@@ -1128,6 +1138,7 @@ def sync_tag_catalog(
         },
         "metrics": metrics,
         "sources": source_manifests,
+        "symbol_names": dict(sorted(universe_names.items())),
         "tags": tags,
     }
     path = _write_generated_catalog(config.config_dir, document)

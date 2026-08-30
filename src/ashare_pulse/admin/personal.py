@@ -120,6 +120,22 @@ class PersonalConfigStore:
             for tag in config.tags
         ]
 
+    def security_name_map(self) -> dict[str, str]:
+        document = read_generated_catalog(self.config_dir)
+        names = {
+            _normalized_symbol(symbol): str(name).strip()
+            for symbol, name in document.get("symbol_names", {}).items()
+            if symbol and str(name).strip()
+        }
+        config = load_config(self.config_dir)
+        for holding in config.holdings:
+            if holding.name:
+                names[_normalized_symbol(holding.symbol)] = holding.name
+        for item in self.list_watchlist():
+            if item.get("name"):
+                names[item["symbol"]] = str(item["name"])
+        return names
+
     def _effective_tag(self, tag_id: str) -> dict[str, Any] | None:
         return next((tag for tag in self.list_tags() if tag["id"] == tag_id), None)
 
@@ -345,4 +361,6 @@ class PersonalConfigStore:
 
     def tag_sync_status(self) -> dict[str, Any]:
         document = read_generated_catalog(self.config_dir)
-        return {key: value for key, value in document.items() if key != "tags"}
+        return {
+            key: value for key, value in document.items() if key not in {"tags", "symbol_names"}
+        }

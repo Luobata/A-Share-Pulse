@@ -11,13 +11,36 @@ def _app_fixture(tmp_path: Path) -> Path:
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     (config_dir / "settings.yaml").write_text(
-        "timezone: Asia/Shanghai\ndata_dir: data\nsop_version: '1.2.0'\n",
+        "timezone: Asia/Shanghai\ndata_dir: data\nsop_version: '1.3.0'\n",
         encoding="utf-8",
     )
-    (config_dir / "portfolio.yaml").write_text("holdings: []\n", encoding="utf-8")
+    (config_dir / "portfolio.yaml").write_text(
+        "holdings: [{symbol: sh600001, name: 持仓样本}]\n",
+        encoding="utf-8",
+    )
     (config_dir / "sectors.yaml").write_text("sectors: []\n", encoding="utf-8")
     (config_dir / "relationships.yaml").write_text("relationships: []\n", encoding="utf-8")
-    (config_dir / "tags.yaml").write_text("tags: []\n", encoding="utf-8")
+    (config_dir / "tags.yaml").write_text(
+        """tags:
+  - id: semiconductor
+    name: 半导体
+    category: industry
+    members: [sh600001, sz002558]
+""",
+        encoding="utf-8",
+    )
+    (config_dir / "tags.generated.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "symbol_names": {"sh600001": "持仓样本", "sz002558": "巨人网络"},
+                "tags": [],
+                "sources": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     output = tmp_path / "data" / "reports" / "2026-08-28"
     output.mkdir(parents=True)
     (output / "1630-close.md").write_text("# 收盘复盘\n\n正常归档。", encoding="utf-8")
@@ -35,7 +58,10 @@ def test_admin_pages_and_personal_crud(tmp_path: Path) -> None:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             assert (await client.get("/")).status_code == 200
-            assert "研究总览" in (await client.get("/")).text
+            dashboard = (await client.get("/")).text
+            assert "研究总览" in dashboard
+            assert "每个节点要做什么、看到哪里" in dashboard
+            assert "截至 14:00 的分钟线" in dashboard
             assert (await client.get("/reviews")).status_code == 200
             assert (await client.get("/reviews/2026-08-28")).status_code == 200
             combined = await client.get("/reviews/2026-08-28/combined.md")
@@ -64,7 +90,30 @@ def test_admin_pages_and_personal_crud(tmp_path: Path) -> None:
             assert watch.status_code == 201
             assert watch.json()["item"]["symbol"] == "sz002558"
             assert (await client.get("/api/watchlist")).json()["count"] == 1
-            assert "巨人网络" in (await client.get("/watchlist")).text
+            watchlist_page = (await client.get("/watchlist")).text
+            assert "巨人网络" in watchlist_page
+            assert "持仓样本" in watchlist_page
+            assert "半导体" in watchlist_page
+
+            tag_members = await client.get("/api/tags/semiconductor/members")
+            assert tag_members.status_code == 200
+            assert tag_members.json()["items"][0]["is_holding"] is True
+            searched_members = await client.get(
+                "/api/tags/semiconductor/members", params={"q": "巨人"}
+            )
+            assert searched_members.json()["items"] == [
+                {
+                    "symbol": "sz002558",
+                    "name": "巨人网络",
+                    "is_holding": False,
+                    "is_watching": True,
+                }
+            ]
+            tag_page = (await client.get("/tags", params={"q": "半导体"})).text
+            assert "查看个股" in tag_page
+            assert "巨人网络" in tag_page
+            tag_status = (await client.get("/api/tags/status")).json()
+            assert "symbol_names" not in tag_status
 
             removed = await client.delete("/api/watchlist/sz002558")
             assert removed.status_code == 204

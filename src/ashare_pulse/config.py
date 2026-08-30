@@ -300,6 +300,8 @@ def load_config(config_dir: str | Path | None = None) -> AppConfig:
         tags=tuple(tags),
         manual_relationships=tuple(manual_relationships),
         tag_catalog_metadata={
-            key: value for key, value in generated_tags_document.items() if key != "tags"
+            key: value
+            for key, value in generated_tags_document.items()
+            if key not in {"tags", "symbol_names"}
         },
     )

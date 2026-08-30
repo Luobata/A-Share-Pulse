@@ -62,10 +62,13 @@
           <span class="{{ 'on' if tag.sentiment_enabled else 'off' }}">情绪 {{ '开' if tag.sentiment_enabled else '关' }}</span>
         </div>
         <div class="member-preview">
-          {% for member in tag.members[:6] %}<span>{{ member }}</span>{% endfor %}
+          {% for member in tag.member_preview %}
+            <span title="{{ member.symbol }}"><strong>{{ member.name }}</strong><small>{{ member.symbol }}</small></span>
+          {% endfor %}
           {% if tag.member_count > 6 %}<span>+{{ tag.member_count - 6 }}</span>{% endif %}
         </div>
         <footer>
+          <button data-tag-members="{{ tag.id }}">查看个股</button>
           <button data-tag-edit="{{ tag.id }}">编辑</button>
           <button class="danger" data-tag-delete="{{ tag.id }}" data-name="{{ tag.name }}">{{ '删除' if tag.origin == '私人标签' else '停用' }}</button>
         </footer>
@@ -82,6 +85,25 @@
       {% if page < page_count %}<a href="/tags?q={{ filters.q | urlencode }}&category={{ filters.category | urlencode }}&origin={{ filters.origin | urlencode }}&page={{ page + 1 }}">下一页 →</a>{% endif %}
     </nav>
   {% endif %}
+
+  <dialog id="tag-members-dialog" class="member-dialog">
+    <section>
+      <header>
+        <div><span>TAG CONSTITUENTS</span><h2 data-member-title>标签成分股</h2><small data-member-meta>正在读取目录……</small></div>
+        <button type="button" data-dialog-close>×</button>
+      </header>
+      <div class="member-toolbar">
+        <label><span>筛选个股</span><input type="search" data-member-search placeholder="输入名称或证券代码"></label>
+        <strong data-member-count>—</strong>
+      </div>
+      <div class="member-ledger" data-member-list aria-live="polite"></div>
+      <footer class="member-pager">
+        <button type="button" data-member-prev>← 上一页</button>
+        <span data-member-page>1 / 1</span>
+        <button type="button" data-member-next>下一页 →</button>
+      </footer>
+    </section>
+  </dialog>
 
   <dialog id="tag-dialog" class="edit-dialog wide">
     <form id="tag-form">

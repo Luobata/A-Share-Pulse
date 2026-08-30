@@ -61,6 +61,32 @@
     </section>
   {% endif %}
 
+  <section class="review-playbook reveal delay-1">
+    <div class="panel-heading">
+      <div><span>REVIEW FLIGHT PLAN</span><h2>每个节点要做什么、看到哪里</h2></div>
+      <small>预计范围来自当前 SOP {{ sop_version }}</small>
+    </div>
+    <div class="playbook-grid">
+      {% for node in review_playbook %}
+        <article class="playbook-card">
+          <header>
+            <time>{{ node.time }}</time>
+            <div><span>{{ node.eyebrow }}</span><strong>{{ node.title }}</strong></div>
+            <i class="{{ node.status if node.exists else 'planned' }}">{{ '已归档' if node.exists else '计划' }}</i>
+          </header>
+          <p>{{ node.expected_action }}</p>
+          <dl>
+            <div><dt>覆盖范围</dt><dd>{{ node.expected_scope }}</dd></div>
+            <div><dt>数据边界</dt><dd>{{ node.data_cutoff }}</dd></div>
+          </dl>
+          <div class="playbook-checks">
+            {% for item in node.expected_checks %}<span>{{ item }}</span>{% endfor %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+
   <section class="dashboard-columns reveal delay-2">
     <div class="ledger-panel">
       <div class="panel-heading">
