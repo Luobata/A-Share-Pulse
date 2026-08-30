@@ -1,18 +1,27 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from statistics import median
 from typing import Any
 
+from ashare_pulse.analysis.intraday_events import analyze_intraday_relationships
 from ashare_pulse.analysis.patterns import detect_price_patterns
+from ashare_pulse.analysis.recent_high import confirm_recent_high
+from ashare_pulse.analysis.relationships import (
+    build_relationship_catalog,
+    relationship_type_counts,
+)
 from ashare_pulse.analysis.volume import classify_volume
+from ashare_pulse.analysis.weekly_review import build_weekly_daily_review
 from ashare_pulse.config import AppConfig, SectorConfig
 from ashare_pulse.models import Quote
 from ashare_pulse.providers.akshare import AkshareProvider
 from ashare_pulse.providers.base import DataProviderError
 from ashare_pulse.providers.tencent import TencentQuoteProvider, normalize_cn_symbol
+from ashare_pulse.providers.tencent_history import TencentDailyHistoryProvider
+from ashare_pulse.providers.tencent_minute import TencentMinuteProvider
 
 
 def _median(values: list[float | None]) -> float | None:
@@ -34,10 +43,71 @@ class AShareReviewAnalyzer:
         config: AppConfig,
         quotes: TencentQuoteProvider,
         akshare: AkshareProvider,
+        daily_history: TencentDailyHistoryProvider | None = None,
+        minute_data: TencentMinuteProvider | None = None,
     ) -> None:
         self.config = config
         self.quote_provider = quotes
         self.akshare = akshare
+        self.daily_history = daily_history
+        self.minute_data = minute_data
+        self._daily_history_cache: dict[str, Any] = {}
+        self.minute_curves: dict[str, Any] = {}
+
+    def _confirmed_price_patterns(
+        self,
+        quote: Quote,
+        *,
+        decimals: int,
+        pattern_settings: dict[str, Any],
+        session_date: date,
+        errors: list[str],
+    ) -> list[dict[str, Any]]:
+        matches = detect_price_patterns(
+            quote.high,
+            decimals=decimals,
+            enabled_types=pattern_settings.get("enabled_types"),
+            custom_regex=pattern_settings.get("custom_regex"),
+        )
+        if not matches:
+            return []
+        # Production reviews intentionally reject shorter windows: a visually meaningful
+        # recent high must have at least 15 complete sessions behind it.
+        lookback_sessions = max(15, int(pattern_settings.get("recent_high_sessions", 15)))
+        if self.daily_history is None:
+            errors.append(f"数字顶未确认 {quote.symbol}: 未配置历史日线数据源")
+            return []
+        try:
+            frame = self._daily_history_cache.get(quote.symbol)
+            if frame is None:
+                frame = self.daily_history.fetch_daily_history(
+                    quote.symbol,
+                    start_date=(
+                        session_date - timedelta(days=max(60, lookback_sessions * 4))
+                    ).strftime("%Y%m%d"),
+                    end_date=session_date.strftime("%Y%m%d"),
+                    adjust="",
+                )
+                self._daily_history_cache[quote.symbol] = frame
+            high_check = confirm_recent_high(
+                frame,
+                current_high=quote.high,
+                session_date=session_date,
+                lookback_sessions=lookback_sessions,
+            )
+        except (DataProviderError, ValueError) as exc:
+            errors.append(f"数字顶未确认 {quote.symbol}: {exc}")
+            return []
+        if not high_check.confirmed:
+            return []
+        return [
+            {
+                **match.to_dict(),
+                "evidence": f"{match.evidence}；{high_check.reason}",
+                "recent_high": high_check.to_dict(),
+            }
+            for match in matches
+        ]
 
     def _sector_cache_path(self, sector: SectorConfig) -> Path:
         return self.config.data_dir / "cache" / "sectors" / f"{sector.id}.json"
@@ -123,6 +193,8 @@ class AShareReviewAnalyzer:
             sector_member_sources[sector.id] = source
             discovered_names.update(names)
 
+        relationship_catalog = build_relationship_catalog(self.config, sector_members)
+
         required_symbols: list[str] = []
         required_symbols.extend(holding.symbol for holding in self.config.holdings)
         required_symbols.extend(self.config.settings.get("a_share", {}).get("market_etfs", []))
@@ -132,6 +204,8 @@ class AShareReviewAnalyzer:
                 required_symbols.extend(sector.etfs)
         for holding in self.config.holdings:
             required_symbols.extend(holding.related_etfs)
+        for relationships in relationship_catalog.values():
+            required_symbols.extend(item["symbol"] for item in relationships)
         normalized_required = list(
             dict.fromkeys(normalize_cn_symbol(symbol) for symbol in required_symbols)
         )
@@ -139,7 +213,9 @@ class AShareReviewAnalyzer:
         missing = set(normalized_required) - set(quote_map)
         if missing:
             errors.append(f"行情缺失: {', '.join(sorted(missing))}")
+        relationship_catalog = build_relationship_catalog(self.config, sector_members, quote_map)
         market_data_as_of = max((quote.quoted_at for quote in quote_map.values()), default=None)
+        session_date = market_data_as_of.date() if market_data_as_of else generated_at.date()
 
         market_symbols = [
             normalize_cn_symbol(item)
@@ -184,11 +260,12 @@ class AShareReviewAnalyzer:
                         3 if quote.asset_type == "etf" else 2,
                     )
                 )
-                matches = detect_price_patterns(
-                    quote.high,
+                matches = self._confirmed_price_patterns(
+                    quote,
                     decimals=decimals,
-                    enabled_types=pattern_settings.get("enabled_types"),
-                    custom_regex=pattern_settings.get("custom_regex"),
+                    pattern_settings=pattern_settings,
+                    session_date=session_date,
+                    errors=errors,
                 )
                 for match in matches:
                     pattern_events.append(
@@ -197,7 +274,7 @@ class AShareReviewAnalyzer:
                             "name": quote.name or discovered_names.get(quote.symbol),
                             "high": quote.high,
                             "change_pct": quote.change_pct,
-                            **match.to_dict(),
+                            **match,
                         }
                     )
             patterned_symbols = {item["symbol"] for item in pattern_events}
@@ -248,30 +325,33 @@ class AShareReviewAnalyzer:
                 if sector_id in sector_result_map
             ]
             sector_change = _median([item.get("change_pct_median") for item in linked_sectors])
-            related_etf_symbols = list(holding.related_etfs)
-            for sector_id in holding.sectors:
-                sector_config = self.config.sector_map().get(sector_id)
-                if sector_config:
-                    related_etf_symbols.extend(sector_config.etfs)
-            related_etf_quotes = [
-                quote_map[normalized]
-                for normalized in dict.fromkeys(
-                    normalize_cn_symbol(item) for item in related_etf_symbols
+            relationships = relationship_catalog.get(symbol, [])
+            comparison_relationships = [
+                item
+                for item in relationships
+                if any(
+                    relation_type != "sector_peer"
+                    for relation_type in item.get("relation_types", [])
                 )
-                if normalized in quote_map
             ]
-            related_etf_change = _median([item.change_pct for item in related_etf_quotes])
+            related_asset_quotes = [
+                quote_map[item["symbol"]]
+                for item in comparison_relationships
+                if item["symbol"] in quote_map
+            ]
+            related_asset_change = _median([item.change_pct for item in related_asset_quotes])
             decimals = int(
                 pattern_settings.get(
                     "price_decimals_etf" if quote.asset_type == "etf" else "price_decimals_stock",
                     3 if quote.asset_type == "etf" else 2,
                 )
             )
-            patterns = detect_price_patterns(
-                quote.high,
+            patterns = self._confirmed_price_patterns(
+                quote,
                 decimals=decimals,
-                enabled_types=pattern_settings.get("enabled_types"),
-                custom_regex=pattern_settings.get("custom_regex"),
+                pattern_settings=pattern_settings,
+                session_date=session_date,
+                errors=errors,
             )
             cost_return_pct = (
                 (quote.price / holding.cost - 1) * 100
@@ -307,13 +387,29 @@ class AShareReviewAnalyzer:
                     "sector_divergence_alert": (
                         divergence is not None and divergence >= divergence_pct
                     ),
-                    "related_etf_change_pct": related_etf_change,
-                    "etf_alignment": _alignment(quote.change_pct, related_etf_change, flat_change),
-                    "patterns": [item.to_dict() for item in patterns],
+                    "related_asset_change_pct": related_asset_change,
+                    "related_asset_alignment": _alignment(
+                        quote.change_pct, related_asset_change, flat_change
+                    ),
+                    # Backward-compatible aliases for existing JSON consumers.
+                    "related_etf_change_pct": related_asset_change,
+                    "etf_alignment": _alignment(
+                        quote.change_pct, related_asset_change, flat_change
+                    ),
+                    "patterns": patterns,
                     "sector_pattern_cluster": any(
                         item.get("pattern_cluster") for item in linked_sectors
                     ),
-                    "related_etfs": [item.to_dict() for item in related_etf_quotes],
+                    "related_assets": [
+                        {
+                            **relationship,
+                            "quote": quote_map[relationship["symbol"]].to_dict(),
+                        }
+                        for relationship in comparison_relationships
+                        if relationship["symbol"] in quote_map
+                    ],
+                    "relationship_type_counts": relationship_type_counts(relationships),
+                    "related_etfs": [item.to_dict() for item in related_asset_quotes],
                 }
             )
 
@@ -362,12 +458,71 @@ class AShareReviewAnalyzer:
             "weighting_note": "未配置持仓数量时，涨跌统计按标的数量计算，不代表账户收益率。",
         }
 
+        intraday_settings = analysis_settings.get("intraday_events", {})
+        intraday_analysis: dict[str, Any] = {
+            "enabled": bool(intraday_settings.get("enabled", True)),
+            "holding_events": [],
+        }
+        if intraday_analysis["enabled"] and self.minute_data is not None:
+            curve_symbols = [normalize_cn_symbol(item.symbol) for item in self.config.holdings]
+            for relationships in relationship_catalog.values():
+                curve_symbols.extend(item["symbol"] for item in relationships)
+            self.minute_curves, minute_errors = self.minute_data.fetch_many(
+                list(dict.fromkeys(curve_symbols)),
+                session_date=session_date,
+                max_workers=int(intraday_settings.get("fetch_workers", 8)),
+            )
+            errors.extend(minute_errors)
+            intraday_analysis = analyze_intraday_relationships(
+                holding_symbols=[normalize_cn_symbol(item.symbol) for item in self.config.holdings],
+                relationship_catalog=relationship_catalog,
+                curves=self.minute_curves,
+                quote_map=quote_map,
+                settings=intraday_settings,
+            )
+        elif intraday_analysis["enabled"]:
+            intraday_analysis["reason"] = "未配置分钟线数据源"
+
+        weekly_settings = analysis_settings.get("weekly_daily_review", {})
+        weekly_daily_review: dict[str, Any] = {
+            "enabled": False,
+            "scheduled_for_session": session_date.weekday() == 4,
+        }
+        if (
+            phase == "close"
+            and session_date.weekday() == 4
+            and bool(weekly_settings.get("enabled", True))
+            and self.daily_history is not None
+        ):
+            history_days = int(weekly_settings.get("history_calendar_days", 150))
+            weekly_frames, weekly_errors = self.daily_history.fetch_many(
+                normalized_required,
+                start_date=(session_date - timedelta(days=history_days)).strftime("%Y%m%d"),
+                end_date=session_date.strftime("%Y%m%d"),
+                adjust="qfq",
+                max_workers=int(weekly_settings.get("fetch_workers", 8)),
+            )
+            errors.extend(weekly_errors)
+            weekly_daily_review = build_weekly_daily_review(
+                config=self.config,
+                frames=weekly_frames,
+                quote_map=quote_map,
+                relationship_catalog=relationship_catalog,
+                sector_members=sector_members,
+                session_date=session_date,
+            )
+            weekly_daily_review["scheduled_for_session"] = True
+
         payload = {
             "job": phase,
+            "sop_version": str(self.config.settings.get("sop_version", "unversioned")),
             "generated_at": generated_at.isoformat(),
             "methodology": {
                 "volume": "使用腾讯行情量比字段；阈值由 settings.yaml 配置。",
-                "patterns": "对当日截至任务时刻的最高价做数字形态标记，不代表技术分析结论。",
+                "patterns": (
+                    "完整价格数字须严格匹配，且须不低于此前至少15个交易日最高价；"
+                    "形态标签不代表技术分析结论。"
+                ),
                 "alignment": "比较涨跌方向与涨跌幅差异。",
             },
             "market": {
@@ -379,6 +534,9 @@ class AShareReviewAnalyzer:
                 "etfs": [item.to_dict() for item in market_quotes],
             },
             "portfolio_summary": portfolio_summary,
+            "relationship_catalog": relationship_catalog,
+            "intraday_analysis": intraday_analysis,
+            "weekly_daily_review": weekly_daily_review,
             "holdings": holding_rows,
             "sectors": sector_rows,
             "errors": errors,

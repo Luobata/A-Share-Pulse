@@ -9,5 +9,4 @@ holdings: []
 #     shares: 100
 #     sectors:
 #       - baijiu
-#     related_etfs:
-#       - sh512690
+# 人工关联标的请写入 relationships.local.yaml；related_etfs 仅作为旧配置兼容字段。

@@ -1,0 +1,13 @@
+# “关联标的”由系统根据板块成员和板块ETF自动生成并在每次运行时更新。
+# 这里只维护人工补充或修正，建议把私人标注写入 relationships.local.yaml。
+relationships: []
+
+# 示例：
+# relationships:
+#   - owner_symbol: sh600519
+#     symbol: sz000858
+#     relation_type: sibling
+#     label: 五粮液
+#     tags: [白酒, 人工确认]
+#     note: 观察板块异动与盘中响应先后
+#     enabled: true

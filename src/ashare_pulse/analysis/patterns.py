@@ -14,21 +14,20 @@ def normalize_price_digits(price: float, decimals: int) -> tuple[str, str]:
     return formatted, formatted.replace(".", "")
 
 
-def _longest_nonzero_run(digits: str) -> tuple[str, int]:
-    best_digit = ""
-    best_length = 0
-    current_digit = ""
-    current_length = 0
-    for digit in digits:
-        if digit == current_digit:
-            current_length += 1
-        else:
-            current_digit = digit
-            current_length = 1
-        if digit != "0" and current_length > best_length:
-            best_digit = digit
-            best_length = current_length
-    return best_digit, best_length
+def _strict_pair_type(digits: str) -> str | None:
+    """Return the whole-price pair layout; partial suffix matches are rejected."""
+    if len(digits) != 4:
+        return None
+    first, second, third, fourth = digits
+    if first != "0" and third != "0" and first == second and third == fourth and first != third:
+        return "AABB"
+    if first != "0" and first == third and second == fourth and first != second:
+        return "ABAB"
+    return None
+
+
+def _is_strict_leopard(digits: str) -> bool:
+    return len(digits) >= 4 and digits[0] != "0" and len(set(digits)) == 1
 
 
 def _has_sequence(digits: str, minimum: int = 4) -> bool:
@@ -57,31 +56,28 @@ def detect_price_patterns(
     enabled = set(enabled_types or ("pair_top", "leopard_top", "round_top", "sequence_top"))
     formatted, digits = normalize_price_digits(price, decimals)
     matches: list[PatternMatch] = []
-    repeated_digit, repeated_length = _longest_nonzero_run(digits)
 
-    if "leopard_top" in enabled and repeated_length >= 3:
+    strict_leopard = _is_strict_leopard(digits)
+    if "leopard_top" in enabled and strict_leopard:
         matches.append(
             PatternMatch(
                 pattern_id="leopard_top",
                 label="豹子顶",
                 price=price,
                 normalized_digits=digits,
-                evidence=f"数字 {repeated_digit} 连续出现 {repeated_length} 次（{formatted}）",
+                evidence=f"完整价格数字全部相同（{formatted}）",
             )
         )
 
-    suffix_pair = len(digits) >= 2 and digits[-1] == digits[-2] and digits[-1] != "0"
-    abab = len(digits) >= 4 and digits[-4] == digits[-2] and digits[-3] == digits[-1]
-    palindrome = len(digits) >= 4 and digits[-4:] == digits[-4:][::-1]
-    if "pair_top" in enabled and repeated_length < 3 and (suffix_pair or abab or palindrome):
-        evidence_type = "尾数对子" if suffix_pair else "ABAB/对称组合"
+    pair_type = _strict_pair_type(digits)
+    if "pair_top" in enabled and not strict_leopard and pair_type:
         matches.append(
             PatternMatch(
                 pattern_id="pair_top",
                 label="对子顶",
                 price=price,
                 normalized_digits=digits,
-                evidence=f"{evidence_type}（{formatted}）",
+                evidence=f"完整价格符合 {pair_type} 结构（{formatted}）",
             )
         )
 

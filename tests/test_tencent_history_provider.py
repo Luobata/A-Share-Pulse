@@ -30,3 +30,27 @@ def test_tencent_daily_history_parses_and_sorts() -> None:
 
     assert frame["收盘"].tolist() == [4.65, 4.68]
     assert frame.attrs["source"] == "tencent_public_kline"
+
+
+def test_adjusted_request_falls_back_when_vendor_only_returns_day() -> None:
+    client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "msg": "",
+                    "data": {
+                        "sh688981": {"day": [["2026-08-28", "100", "101", "102", "99", "1000"]]}
+                    },
+                },
+            )
+        )
+    )
+    provider = TencentDailyHistoryProvider(client=client)
+
+    frame = provider.fetch_daily_history(
+        "sh688981", start_date="20260828", end_date="20260828", adjust="qfq"
+    )
+
+    assert frame["收盘"].tolist() == [101]

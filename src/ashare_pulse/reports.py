@@ -63,6 +63,8 @@ def render_us_report(payload: dict[str, Any]) -> str:
         "",
         f"生成时间：{payload['generated_at']}",
         "",
+        f"SOP版本：{payload.get('sop_version', 'unversioned')}",
+        "",
         "> 本报告只汇总行情、量能和信息检索结果，不自动生成买卖结论。",
         "",
         "## 主要指数",
@@ -144,6 +146,8 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         f"# {title}",
         "",
         f"生成时间：{payload['generated_at']}",
+        "",
+        f"SOP版本：{payload.get('sop_version', 'unversioned')}",
         "",
         f"行情时间：{payload.get('market', {}).get('data_as_of') or '—'}",
         "",
@@ -230,19 +234,194 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                 _fmt_pct(item.get("change_pct")),
                 f"{item.get('volume_state')} / {_fmt_ratio(item.get('volume_ratio'))}",
                 f"{item.get('sector_alignment')} / {_fmt_pct(item.get('sector_change_pct'))}",
-                f"{item.get('etf_alignment')} / {_fmt_pct(item.get('related_etf_change_pct'))}",
+                (
+                    f"{item.get('related_asset_alignment')} / "
+                    f"{_fmt_pct(item.get('related_asset_change_pct'))}"
+                ),
                 "；".join([patterns, *flags]) if flags else patterns,
             ]
         )
     lines.extend(
         _markdown_table(
-            ["名称", "代码", "价格", "涨跌", "量能", "同板块", "相关ETF", "形态/提示"],
+            ["名称", "代码", "价格", "涨跌", "量能", "同板块", "关联标的", "形态/提示"],
             holding_rows,
         )
     )
     if not payload.get("holdings"):
         lines.append("")
         lines.append("尚未配置持仓，请编辑 `config/portfolio.local.yaml`。")
+
+    if payload.get("holdings"):
+        lines.extend(["", "## 关联标的自动标签", ""])
+        relationship_rows = []
+        for item in payload.get("holdings", []):
+            counts = item.get("relationship_type_counts", {})
+            relationship_rows.append(
+                [
+                    item.get("name"),
+                    counts.get("sector_peer", 0),
+                    counts.get("sector_etf", 0),
+                    sum(
+                        value
+                        for key, value in counts.items()
+                        if key not in {"sector_peer", "sector_etf"}
+                    ),
+                ]
+            )
+        lines.extend(
+            _markdown_table(
+                ["持仓", "同板块标的", "板块ETF", "人工/其他关系"],
+                relationship_rows,
+            )
+        )
+        lines.extend(
+            [
+                "",
+                "系统关系每次运行自动重建；人工关系和标签可在 "
+                "`config/relationships.local.yaml` 中维护。",
+            ]
+        )
+
+    intraday_analysis = payload.get("intraday_analysis", {})
+    if intraday_analysis.get("enabled"):
+        lines.extend(["", "## 日内事件与领先响应", ""])
+        definitions = intraday_analysis.get("definitions", {})
+        if definitions:
+            lines.extend(
+                [
+                    f"- 快速拉升：{definitions.get('rapid_rise')}。",
+                    f"- 反转：{definitions.get('reversal')}。",
+                    f"- 相似曲线：{definitions.get('similarity')}。",
+                    "",
+                ]
+            )
+        event_rows = []
+        for item in intraday_analysis.get("holding_events", []):
+            event = item.get("event", {})
+            leader = item.get("leader", {})
+            leaders = item.get("leaders", [leader])
+            related = sorted(
+                item.get("responses", []),
+                key=lambda response: (
+                    response.get("lag_minutes") is None,
+                    abs(float(response.get("lag_minutes") or 0)),
+                ),
+            )
+            response_text = (
+                "、".join(
+                    (
+                        f"{response.get('name')}"
+                        + (
+                            f"({float(response['lag_minutes']):+g}分钟)"
+                            if response.get("lag_minutes") is not None
+                            else f"(相关{float(response['correlation']):.2f})"
+                        )
+                    )
+                    for response in related[:4]
+                )
+                or "无匹配"
+            )
+            event_rows.append(
+                [
+                    item.get("name"),
+                    event.get("label"),
+                    str(event.get("timestamp", ""))[11:16] or "—",
+                    _fmt_pct(event.get("move_pct")),
+                    (
+                        "不适用"
+                        if event.get("event_type") != "rapid_rise"
+                        else "是"
+                        if event.get("volume_confirmed") is True
+                        else "否"
+                        if event.get("volume_confirmed") is False
+                        else "基线不足"
+                    ),
+                    (
+                        f"{'、'.join(str(candidate.get('name')) for candidate in leaders)}"
+                        + (
+                            "（并列最先）"
+                            if item.get("joint_leader")
+                            else f"（领先{float(item.get('leader_lead_minutes', 0)):g}分钟）"
+                        )
+                    ),
+                    response_text,
+                ]
+            )
+        lines.extend(
+            _markdown_table(
+                ["持仓", "事件", "时间", "幅度", "量能确认", "最先响应", "相似/同类响应"],
+                event_rows,
+            )
+        )
+        if not event_rows:
+            lines.append("")
+            lines.append("当前配置阈值下，持仓未触发快速拉升或反转事件。")
+
+    weekly = payload.get("weekly_daily_review", {})
+    if weekly.get("enabled"):
+        summary = weekly.get("summary", {})
+        lines.extend(
+            [
+                "",
+                "## 周五日K级复盘",
+                "",
+                f"复盘交易日：{weekly.get('session_date')}。",
+                "",
+                (
+                    f"持仓5日收益中位数 {_fmt_pct(summary.get('median_return_5d_pct'))}，"
+                    f"20日收益中位数 {_fmt_pct(summary.get('median_return_20d_pct'))}；"
+                    f"站上MA20共 {summary.get('above_ma20_count', 0)} 只，"
+                    f"20日口径放量共 {summary.get('expanded_volume_count', 0)} 只。"
+                ),
+                "",
+            ]
+        )
+        weekly_rows = []
+        for item in weekly.get("holdings", []):
+            if item.get("error"):
+                weekly_rows.append(
+                    [item.get("name"), item.get("symbol"), "—", "—", "—", "—", item["error"]]
+                )
+                continue
+            weekly_rows.append(
+                [
+                    item.get("name"),
+                    item.get("symbol"),
+                    _fmt_pct(item.get("return_5d_pct")),
+                    _fmt_pct(item.get("return_20d_pct")),
+                    _fmt_ratio(item.get("volume_ratio_20d")),
+                    item.get("trend"),
+                    (
+                        f"板块{_fmt_pp(item.get('relative_to_sector_5d_pct'))} / "
+                        f"关联{_fmt_pp(item.get('relative_to_related_5d_pct'))}"
+                    ),
+                ]
+            )
+        lines.extend(
+            _markdown_table(
+                ["名称", "代码", "5日", "20日", "20日量比", "日K趋势", "5日相对表现"],
+                weekly_rows,
+            )
+        )
+        lines.extend(["", "### 关注板块周度表现", ""])
+        weekly_sector_rows = [
+            [
+                item.get("name"),
+                item.get("member_count", 0),
+                _fmt_pct(item.get("median_return_5d_pct")),
+                _fmt_pct(item.get("median_return_20d_pct")),
+                _fmt_ratio(item.get("median_volume_ratio_20d")),
+                _fmt_pct(item.get("etf_median_return_5d_pct")),
+            ]
+            for item in weekly.get("sectors", [])
+        ]
+        lines.extend(
+            _markdown_table(
+                ["板块", "成分数", "5日中位", "20日中位", "20日量比", "ETF 5日中位"],
+                weekly_sector_rows,
+            )
+        )
+        lines.extend(["", f"口径：{weekly.get('methodology')}"])
 
     lines.extend(["", "## 关注板块", ""])
     sector_rows = [

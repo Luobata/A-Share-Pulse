@@ -1,5 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
+sop_version: "1.0.0"
 
 scheduler:
   morning:
@@ -21,11 +22,10 @@ analysis:
   patterns:
     price_decimals_stock: 2
     price_decimals_etf: 3
+    recent_high_sessions: 15  # 生产口径最少按15个此前交易日确认
     enabled_types:
       - pair_top
       - leopard_top
-      - round_top
-      - sequence_top
     custom_regex: []
     # Example:
     # custom_regex:
@@ -37,6 +37,33 @@ analysis:
   pattern_cluster:
     minimum_count: 3
     minimum_ratio: 0.15
+  intraday_events:
+    enabled: true
+    cooldown_minutes: 15
+    max_events_per_asset: 8
+    max_events_per_holding: 4
+    fetch_workers: 8
+    rapid_rise:
+      window_minutes: 5
+      ignore_before: "09:45"
+      stock_threshold_pct: 1.50
+      etf_threshold_pct: 0.80
+      volume_baseline_minutes: 20
+      volume_confirmation_ratio: 1.50
+    reversal:
+      prior_window_minutes: 15
+      confirmation_minutes: 10
+      prior_move_pct: 1.50
+      confirmation_move_pct: 1.20
+    similarity:
+      window_minutes: 15
+      minimum_points: 8
+      minimum_correlation: 0.75
+      lead_lag_window_minutes: 15
+  weekly_daily_review:
+    enabled: true
+    history_calendar_days: 150
+    fetch_workers: 8
 
 a_share:
   market_etfs:

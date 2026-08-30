@@ -109,6 +109,7 @@ class USOvernightAnalyzer:
 
         payload = {
             "job": "morning",
+            "sop_version": str(self.settings.get("sop_version", "unversioned")),
             "generated_at": generated_at.isoformat(),
             "methodology": {
                 "volume_ratio_source": "腾讯全球行情量比字段",

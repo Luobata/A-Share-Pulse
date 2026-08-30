@@ -13,6 +13,8 @@ from ashare_pulse.config import AppConfig
 from ashare_pulse.providers.akshare import AkshareProvider
 from ashare_pulse.providers.news import GoogleNewsRSSProvider
 from ashare_pulse.providers.tencent import TencentQuoteProvider
+from ashare_pulse.providers.tencent_history import TencentDailyHistoryProvider
+from ashare_pulse.providers.tencent_minute import TencentMinuteProvider
 from ashare_pulse.providers.tencent_us import TencentUSQuoteProvider
 from ashare_pulse.reports import ReportWriter, render_a_share_report, render_us_report
 from ashare_pulse.storage import PulseRepository
@@ -91,10 +93,20 @@ class PulseJobs:
                 batch_size = int(
                     self.config.settings.get("a_share", {}).get("quote_batch_size", 60)
                 )
-                with TencentQuoteProvider(
-                    timezone=self.config.timezone, batch_size=batch_size
-                ) as quote_provider:
-                    analyzer = AShareReviewAnalyzer(self.config, quote_provider, AkshareProvider())
+                with (
+                    TencentQuoteProvider(
+                        timezone=self.config.timezone, batch_size=batch_size
+                    ) as quote_provider,
+                    TencentDailyHistoryProvider() as daily_history,
+                    TencentMinuteProvider(timezone=self.config.timezone) as minute_data,
+                ):
+                    analyzer = AShareReviewAnalyzer(
+                        self.config,
+                        quote_provider,
+                        AkshareProvider(),
+                        daily_history,
+                        minute_data,
+                    )
                     payload, quotes = analyzer.run(phase, started_at)
                 markdown = render_a_share_report(payload)
                 slug = "1400-intraday" if phase == "intraday" else "1630-close"

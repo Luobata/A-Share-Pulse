@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -63,6 +64,9 @@ class TencentDailyHistoryProvider:
                 if not isinstance(symbol_data, dict):
                     raise DataProviderError(f"腾讯日线缺少证券数据: {symbol}")
                 rows = symbol_data.get(adjustment_key, [])
+                if adjust and not rows:
+                    # Tencent omits qfqday/hfqday when no adjustment factor exists.
+                    rows = symbol_data.get("day", [])
                 if not isinstance(rows, list):
                     raise DataProviderError(f"腾讯日线字段变化: {symbol}/{adjustment_key}")
                 return rows
@@ -119,6 +123,37 @@ class TencentDailyHistoryProvider:
             raise DataProviderError(f"腾讯历史日线为空: {normalized}")
         frame.attrs["source"] = "tencent_public_kline"
         return frame
+
+    def fetch_many(
+        self,
+        symbols: list[str],
+        *,
+        start_date: str,
+        end_date: str,
+        adjust: str = "qfq",
+        max_workers: int = 8,
+    ) -> tuple[dict[str, pd.DataFrame], list[str]]:
+        normalized = list(dict.fromkeys(normalize_cn_symbol(item) for item in symbols))
+        frames: dict[str, pd.DataFrame] = {}
+        errors: list[str] = []
+        with ThreadPoolExecutor(max_workers=max(1, max_workers)) as executor:
+            futures = {
+                executor.submit(
+                    self.fetch_daily_history,
+                    symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                    adjust=adjust,
+                ): symbol
+                for symbol in normalized
+            }
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    frames[symbol] = future.result()
+                except (DataProviderError, ValueError) as exc:
+                    errors.append(str(exc))
+        return frames, errors
 
     def close(self) -> None:
         if self._owns_client:

@@ -12,7 +12,16 @@ def test_normalize_price_digits_uses_market_precision() -> None:
 
 def test_detects_pair_top_examples() -> None:
     assert "对子顶" in labels(36.36)
-    assert "对子顶" in labels(18.99)
+    assert "对子顶" in labels(88.99)
+    assert "对子顶" in labels(66.22)
+    assert "对子顶" in labels(32.32)
+
+
+def test_strict_patterns_reject_partial_or_decorative_matches() -> None:
+    assert labels(444.41).isdisjoint({"对子顶", "豹子顶"})
+    assert labels(444.13).isdisjoint({"对子顶", "豹子顶"})
+    assert labels(18.99).isdisjoint({"对子顶", "豹子顶"})
+    assert labels(27.72).isdisjoint({"对子顶", "豹子顶"})
 
 
 def test_leopard_takes_precedence_over_pair() -> None:

@@ -2,6 +2,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pandas as pd
+
 from ashare_pulse.analysis.a_share_review import AShareReviewAnalyzer
 from ashare_pulse.config import load_config
 from ashare_pulse.models import Quote
@@ -51,6 +53,16 @@ class FakeAkshareProvider:
         ]
 
 
+class FakeDailyHistoryProvider:
+    def fetch_daily_history(self, *_: object, **__: object) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "日期": pd.bdate_range("2026-08-03", periods=15),
+                "最高": [10.0 + index for index in range(15)],
+            }
+        )
+
+
 def _config(tmp_path: Path):
     config_dir = tmp_path / "config"
     config_dir.mkdir()
@@ -58,11 +70,13 @@ def _config(tmp_path: Path):
         """
 timezone: Asia/Shanghai
 data_dir: data
+sop_version: "1.0.0"
 analysis:
   volume: {shrink_below: 0.8, expand_above: 1.2}
   patterns:
     price_decimals_stock: 2
     price_decimals_etf: 3
+    recent_high_sessions: 5
     enabled_types: [pair_top, leopard_top]
     custom_regex: []
   alignment: {flat_change_pct: 0.15, divergence_pct: 1.5}
@@ -102,19 +116,23 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     quotes = {
         "sh510300": _quote("sh510300", "沪深300ETF", 0.5, 4.123, 1.0, "etf"),
         "sh512480": _quote("sh512480", "半导体ETF", 1.2, 1.234, 1.3, "etf"),
-        "sh600001": _quote("sh600001", "持仓一", -1.0, 18.99, 0.6),
+        "sh600001": _quote("sh600001", "持仓一", -1.0, 88.99, 0.6),
         "sh688001": _quote("sh688001", "成员一", 2.0, 36.36, 1.4),
         "sh688002": _quote("sh688002", "成员二", 1.0, 77.77, 1.3),
         "sh688003": _quote("sh688003", "成员三", -0.5, 111.11, 0.9),
     }
     analyzer = AShareReviewAnalyzer(
-        _config(tmp_path), FakeQuoteProvider(quotes), FakeAkshareProvider()
+        _config(tmp_path),
+        FakeQuoteProvider(quotes),
+        FakeAkshareProvider(),
+        FakeDailyHistoryProvider(),
     )
     payload, captured = analyzer.run(
         "intraday", datetime(2026, 8, 28, 14, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
     )
 
     assert len(captured) == len(quotes)
+    assert payload["sop_version"] == "1.0.0"
     assert payload["market"]["data_as_of"].startswith("2026-08-28T14:00:00")
     assert payload["market"]["is_stale"] is False
     assert payload["portfolio_summary"]["holding_count"] == 1
@@ -125,6 +143,7 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     assert holding["sector_relative_pct"] == -2.0
     assert holding["etf_alignment"] == "背离"
     assert holding["patterns"][0]["label"] == "对子顶"
+    assert holding["patterns"][0]["recent_high"]["lookback_sessions"] == 15
     sector = payload["sectors"][0]
     assert sector["pattern_symbol_count"] == 3
     assert sector["pattern_cluster"] is True

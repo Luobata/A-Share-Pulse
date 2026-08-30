@@ -57,3 +57,22 @@ def test_local_portfolio_overrides_tracked_template(tmp_path: Path) -> None:
     config = load_config(config_dir)
 
     assert [item.symbol for item in config.holdings] == ["sz000001"]
+
+
+def test_manual_relationships_are_loaded(tmp_path: Path) -> None:
+    config_dir = _write_config(tmp_path)
+    (config_dir / "relationships.yaml").write_text(
+        """
+relationships:
+  - owner_symbol: sh600519
+    symbol: sh601318
+    relation_type: sibling
+    tags: [manual]
+""",
+        encoding="utf-8",
+    )
+
+    config = load_config(config_dir)
+
+    assert config.manual_relationships[0].relation_type == "sibling"
+    assert config.manual_relationships[0].tags == ("manual",)
