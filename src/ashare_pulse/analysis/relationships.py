@@ -90,6 +90,13 @@ def build_relationship_catalog(
                     sector_id=sector_id,
                     tags=(f"sector:{sector_id}", "etf"),
                 )
+        for symbol in config.settings.get("a_share", {}).get("market_etfs", []):
+            add(
+                symbol,
+                relation_type="market_benchmark",
+                source="system",
+                tags=("market_benchmark", "etf"),
+            )
         for tag in config.tags:
             if not tag.enabled:
                 continue

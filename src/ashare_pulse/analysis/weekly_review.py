@@ -153,7 +153,8 @@ def build_weekly_daily_review(
             item["symbol"]
             for item in relationship_catalog.get(symbol, [])
             if any(
-                relation_type != "sector_peer" for relation_type in item.get("relation_types", [])
+                relation_type not in {"sector_peer", "market_benchmark"}
+                for relation_type in item.get("relation_types", [])
             )
         ]
         related_5d = _median(

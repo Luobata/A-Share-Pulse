@@ -46,6 +46,54 @@ def _fmt_pp(value: object) -> str:
         return _cell(value)
 
 
+def _sentiment_window_cell(group: dict[str, Any], window: int) -> str:
+    row = group.get("windows", {}).get(str(window), {})
+    if not row.get("valid_count"):
+        return "—"
+    net = row.get("net_breadth_pct")
+    net_text = f"{float(net):+g}" if net is not None else "—"
+    return (
+        f"上{row.get('above_count', 0)}/下{row.get('below_count', 0)}"
+        f"/平{row.get('equal_count', 0)}；"
+        f"上穿{row.get('crossed_above_count', 0)}/下破{row.get('crossed_below_count', 0)}；"
+        f"净{net_text}"
+    )
+
+
+def _sentiment_asset_cell(asset: dict[str, Any], window: int) -> str:
+    row = asset.get("windows", {}).get(str(window), {})
+    if not row.get("valid"):
+        return "—"
+    position = {"above": "上方", "below": "下方", "equal": "持平"}.get(row.get("position"), "—")
+    if row.get("crossed_above"):
+        return f"{position}/上穿"
+    if row.get("crossed_below"):
+        return f"{position}/下破"
+    return position
+
+
+def _sentiment_group_rows(groups: list[dict[str, Any]], windows: list[int]) -> list[list[object]]:
+    rows: list[list[object]] = []
+    for group in groups:
+        score = group.get("score")
+        rows.append(
+            [
+                group.get("name"),
+                (
+                    f"{group.get('available_member_count', 0)}/"
+                    f"{group.get('configured_member_count', 0)}"
+                ),
+                *[_sentiment_window_cell(group, window) for window in windows],
+                (
+                    f"{float(score):+.1f} / {group.get('label')}"
+                    if score is not None
+                    else group.get("label", "无数据")
+                ),
+            ]
+        )
+    return rows
+
+
 def _markdown_table(headers: list[str], rows: list[list[object]]) -> list[str]:
     if not rows:
         return ["暂无数据。"]
@@ -264,16 +312,31 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                     counts.get("sector_peer", 0),
                     counts.get("tag_peer", 0),
                     counts.get("sector_etf", 0),
+                    counts.get("market_benchmark", 0),
                     sum(
                         value
                         for key, value in counts.items()
-                        if key not in {"sector_peer", "tag_peer", "sector_etf"}
+                        if key
+                        not in {
+                            "sector_peer",
+                            "tag_peer",
+                            "sector_etf",
+                            "market_benchmark",
+                        }
                     ),
                 ]
             )
         lines.extend(
             _markdown_table(
-                ["持仓", "证券标签", "同板块标的", "同标签标的", "板块ETF", "人工/其他关系"],
+                [
+                    "持仓",
+                    "证券标签",
+                    "同板块标的",
+                    "同标签标的",
+                    "板块ETF",
+                    "大盘基准",
+                    "人工/其他关系",
+                ],
                 relationship_rows,
             )
         )
@@ -388,6 +451,76 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         if not event_rows:
             lines.append("")
             lines.append("当前配置阈值下，持仓未触发上涨、快速拉升、涨停或反转事件。")
+
+    daily_sentiment = payload.get("daily_sentiment", {})
+    if daily_sentiment.get("enabled"):
+        windows = [int(value) for value in daily_sentiment.get("windows", [5, 10, 20, 30])]
+        actual_cutoff = daily_sentiment.get("as_of_date")
+        requested_cutoff = daily_sentiment.get("requested_cutoff")
+        cutoff_text = f"数据实际截至：{actual_cutoff or '—'}"
+        if requested_cutoff and requested_cutoff != actual_cutoff:
+            cutoff_text += f"（请求截止 {requested_cutoff}，已自动回落到最近交易日）"
+        lines.extend(
+            [
+                "",
+                "## 每日均线情绪广度",
+                "",
+                cutoff_text + "。",
+                "",
+                f"口径：{daily_sentiment.get('methodology') or '—'}。",
+                "",
+                f"综合分：{daily_sentiment.get('score_methodology') or '—'}。",
+                "",
+                "### 大盘代理",
+                "",
+            ]
+        )
+        headers = ["范围", "有效/配置", *(f"MA{window}" for window in windows), "综合"]
+        market = daily_sentiment.get("market", {})
+        aggregate = market.get("aggregate")
+        lines.extend(
+            _markdown_table(
+                headers,
+                _sentiment_group_rows([aggregate], windows) if aggregate else [],
+            )
+        )
+        lines.extend(["", "#### 大盘指数ETF明细", ""])
+        market_asset_rows = [
+            [
+                item.get("name"),
+                item.get("symbol"),
+                item.get("session_date") or "—",
+                _fmt_number(item.get("close"), 3),
+                *[_sentiment_asset_cell(item, window) for window in windows],
+            ]
+            for item in market.get("assets", [])
+        ]
+        lines.extend(
+            _markdown_table(
+                [
+                    "指数代理",
+                    "代码",
+                    "交易日",
+                    "收盘",
+                    *(f"MA{window}" for window in windows),
+                ],
+                market_asset_rows,
+            )
+        )
+        lines.extend(["", "### 行业/关注板块", ""])
+        lines.extend(
+            _markdown_table(
+                headers,
+                _sentiment_group_rows(daily_sentiment.get("industry_groups", []), windows),
+            )
+        )
+        lines.extend(["", "### 独立标签板块", ""])
+        lines.extend(
+            _markdown_table(
+                headers,
+                _sentiment_group_rows(daily_sentiment.get("sector_groups", []), windows),
+            )
+        )
 
     daily_similarity = payload.get("daily_curve_similarity", {})
     if daily_similarity.get("enabled"):

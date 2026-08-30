@@ -23,6 +23,8 @@ sectors:
     etfs:
       - sh512480  # 半导体ETF国联安
       - sz159995  # 芯片ETF华夏
+      - sz159516  # 半导体设备ETF国泰
+      - sh561980  # 半导体设备ETF招商
 
   - id: optical_communication
     name: 光通信
@@ -53,6 +55,8 @@ sectors:
     etfs:
       - sh512480  # 半导体ETF国联安
       - sz159995  # 芯片ETF华夏
+      - sz159516  # 半导体设备ETF国泰
+      - sh561980  # 半导体设备ETF招商
 
   - id: gaming
     name: 游戏
@@ -73,6 +77,7 @@ sectors:
       - sz300052  # 中青宝
     etfs:
       - sh516010  # 游戏ETF国泰
+      - sz159869  # 游戏ETF华夏
 
   - id: shipbuilding
     name: 船舶制造

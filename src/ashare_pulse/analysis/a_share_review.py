@@ -14,6 +14,7 @@ from ashare_pulse.analysis.relationships import (
     build_relationship_catalog,
     relationship_type_counts,
 )
+from ashare_pulse.analysis.sentiment import build_daily_sentiment
 from ashare_pulse.analysis.tags import build_asset_tag_map, tag_catalog_payload
 from ashare_pulse.analysis.volume import classify_volume
 from ashare_pulse.analysis.weekly_review import build_weekly_daily_review
@@ -207,6 +208,9 @@ class AShareReviewAnalyzer:
                 required_symbols.extend(sector.etfs)
         for holding in self.config.holdings:
             required_symbols.extend(holding.related_etfs)
+        for tag in self.config.tags:
+            if tag.enabled:
+                required_symbols.extend(tag.members)
         for relationships in relationship_catalog.values():
             required_symbols.extend(item["symbol"] for item in relationships)
         normalized_required = list(
@@ -333,7 +337,7 @@ class AShareReviewAnalyzer:
                 item
                 for item in relationships
                 if any(
-                    relation_type != "sector_peer"
+                    relation_type not in {"sector_peer", "market_benchmark"}
                     for relation_type in item.get("relation_types", [])
                 )
             ]
@@ -496,6 +500,14 @@ class AShareReviewAnalyzer:
             "enabled": should_run_daily_similarity,
             "holdings": [],
         }
+        daily_sentiment_settings = analysis_settings.get("daily_sentiment", {})
+        daily_sentiment_phases = set(daily_sentiment_settings.get("phases", ["intraday", "close"]))
+        should_run_daily_sentiment = (
+            bool(daily_sentiment_settings.get("enabled", False)) and phase in daily_sentiment_phases
+        )
+        daily_sentiment: dict[str, Any] = {
+            "enabled": should_run_daily_sentiment,
+        }
         weekly_settings = analysis_settings.get("weekly_daily_review", {})
         weekly_daily_review: dict[str, Any] = {
             "enabled": False,
@@ -507,14 +519,19 @@ class AShareReviewAnalyzer:
             and bool(weekly_settings.get("enabled", True))
         )
         daily_frames: dict[str, Any] = {}
-        if (should_run_daily_similarity or should_run_weekly) and self.daily_history is not None:
-            similarity_end_date = (
-                session_date if phase == "close" else session_date - timedelta(days=1)
-            )
-            history_end_date = session_date if should_run_weekly else similarity_end_date
+        completed_daily_cutoff = (
+            session_date if phase == "close" else session_date - timedelta(days=1)
+        )
+        if (
+            should_run_daily_similarity or should_run_daily_sentiment or should_run_weekly
+        ) and self.daily_history is not None:
+            history_end_date = session_date if should_run_weekly else completed_daily_cutoff
             history_days = max(
                 int(daily_similarity_settings.get("history_calendar_days", 240))
                 if should_run_daily_similarity
+                else 0,
+                int(daily_sentiment_settings.get("history_calendar_days", 120))
+                if should_run_daily_sentiment
                 else 0,
                 int(weekly_settings.get("history_calendar_days", 150)) if should_run_weekly else 0,
             )
@@ -524,8 +541,13 @@ class AShareReviewAnalyzer:
                 end_date=history_end_date.strftime("%Y%m%d"),
                 adjust="qfq",
                 max_workers=max(
-                    int(daily_similarity_settings.get("fetch_workers", 8)),
-                    int(weekly_settings.get("fetch_workers", 8)),
+                    int(daily_similarity_settings.get("fetch_workers", 8))
+                    if should_run_daily_similarity
+                    else 1,
+                    int(daily_sentiment_settings.get("fetch_workers", 8))
+                    if should_run_daily_sentiment
+                    else 1,
+                    int(weekly_settings.get("fetch_workers", 8)) if should_run_weekly else 1,
                 ),
             )
             errors.extend(daily_errors)
@@ -537,11 +559,23 @@ class AShareReviewAnalyzer:
                     relationship_catalog=relationship_catalog,
                     frames=daily_frames,
                     quote_map=quote_map,
-                    as_of_date=similarity_end_date,
+                    as_of_date=completed_daily_cutoff,
                     settings=daily_similarity_settings,
                 )
-        elif should_run_daily_similarity:
-            daily_curve_similarity["reason"] = "未配置历史日线数据源"
+            if should_run_daily_sentiment:
+                daily_sentiment = build_daily_sentiment(
+                    config=self.config,
+                    frames=daily_frames,
+                    quote_map=quote_map,
+                    sector_members=sector_members,
+                    as_of_date=completed_daily_cutoff,
+                    settings=daily_sentiment_settings,
+                )
+        elif should_run_daily_similarity or should_run_daily_sentiment:
+            if should_run_daily_similarity:
+                daily_curve_similarity["reason"] = "未配置历史日线数据源"
+            if should_run_daily_sentiment:
+                daily_sentiment["reason"] = "未配置历史日线数据源"
 
         if should_run_weekly and self.daily_history is not None:
             weekly_daily_review = build_weekly_daily_review(
@@ -580,6 +614,7 @@ class AShareReviewAnalyzer:
             "asset_tag_map": asset_tag_map,
             "relationship_catalog": relationship_catalog,
             "intraday_analysis": intraday_analysis,
+            "daily_sentiment": daily_sentiment,
             "daily_curve_similarity": daily_curve_similarity,
             "weekly_daily_review": weekly_daily_review,
             "holdings": holding_rows,

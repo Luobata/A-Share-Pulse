@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.1.0"
+sop_version: "1.2.0"
 
 scheduler:
   morning:
@@ -77,6 +77,17 @@ analysis:
     minimum_correlation: 0.85
     minimum_path_range_pct: 2.0
     max_matches_per_holding: 5
+  daily_sentiment:
+    enabled: true
+    phases: [intraday, close]
+    history_calendar_days: 120
+    fetch_workers: 8
+    windows: [5, 10, 20, 30]
+    score_thresholds:
+      strong_at: 40
+      positive_at: 15
+      negative_at: -15
+      weak_at: -40
   weekly_daily_review:
     enabled: true
     history_calendar_days: 150
@@ -84,9 +95,12 @@ analysis:
 
 a_share:
   market_etfs:
+    - sh510050  # 上证50ETF华夏
     - sh510300  # 沪深300ETF
     - sh510500  # 中证500ETF
+    - sh512100  # 中证1000ETF南方
     - sz159915  # 创业板ETF
+    - sh588000  # 科创50ETF华夏
   quote_batch_size: 60
 
 us_overnight:

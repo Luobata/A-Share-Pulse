@@ -54,6 +54,9 @@ class FakeAkshareProvider:
 
 
 class FakeDailyHistoryProvider:
+    def __init__(self) -> None:
+        self.last_fetch_many_end_date: str | None = None
+
     def fetch_daily_history(self, *_: object, **__: object) -> pd.DataFrame:
         return pd.DataFrame(
             {
@@ -61,6 +64,26 @@ class FakeDailyHistoryProvider:
                 "最高": [10.0 + index for index in range(15)],
             }
         )
+
+    def fetch_many(
+        self,
+        symbols: list[str],
+        *,
+        start_date: str,
+        end_date: str,
+        adjust: str,
+        max_workers: int,
+    ) -> tuple[dict[str, pd.DataFrame], list[str]]:
+        del start_date, adjust, max_workers
+        self.last_fetch_many_end_date = end_date
+        dates = pd.bdate_range(end=pd.Timestamp(end_date), periods=40)
+        frame = pd.DataFrame(
+            {
+                "日期": dates,
+                "收盘": [10 + index * 0.1 for index in range(40)],
+            }
+        )
+        return {symbol: frame.copy() for symbol in symbols}, []
 
 
 def _config(tmp_path: Path):
@@ -147,3 +170,35 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     sector = payload["sectors"][0]
     assert sector["pattern_symbol_count"] == 3
     assert sector["pattern_cluster"] is True
+
+
+def test_intraday_sentiment_only_uses_previous_complete_daily_bar(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    config.settings["analysis"]["daily_sentiment"] = {
+        "enabled": True,
+        "phases": ["intraday"],
+        "windows": [5, 10, 20, 30],
+    }
+    quotes = {
+        "sh510300": _quote("sh510300", "沪深300ETF", 0.5, 4.123, 1.0, "etf"),
+        "sh512480": _quote("sh512480", "半导体ETF", 1.2, 1.234, 1.3, "etf"),
+        "sh600001": _quote("sh600001", "持仓一", -1.0, 10.1, 0.6),
+        "sh688001": _quote("sh688001", "成员一", 2.0, 10.2, 1.4),
+        "sh688002": _quote("sh688002", "成员二", 1.0, 10.3, 1.3),
+        "sh688003": _quote("sh688003", "成员三", -0.5, 10.4, 0.9),
+    }
+    daily_history = FakeDailyHistoryProvider()
+    analyzer = AShareReviewAnalyzer(
+        config,
+        FakeQuoteProvider(quotes),
+        FakeAkshareProvider(),
+        daily_history,
+    )
+
+    payload, _ = analyzer.run(
+        "intraday", datetime(2026, 8, 28, 14, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    )
+
+    assert daily_history.last_fetch_many_end_date == "20260827"
+    assert payload["daily_sentiment"]["requested_cutoff"] == "2026-08-27"
+    assert payload["daily_sentiment"]["as_of_date"] == "2026-08-27"
