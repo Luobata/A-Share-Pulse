@@ -6,6 +6,7 @@ from ashare_pulse.reports import (
     ReportWriter,
     render_a_share_report,
     render_taxonomy_audit_report,
+    render_us_report,
 )
 
 
@@ -21,6 +22,21 @@ def test_report_writer_can_archive_by_market_session_date(tmp_path: Path) -> Non
 
     assert markdown_path.parent.name == "2026-08-28"
     assert json_path.exists()
+
+
+def test_us_report_displays_target_market_session() -> None:
+    report = render_us_report(
+        {
+            "generated_at": "2026-09-01T09:00:00+08:00",
+            "market_session": {"target_session_date": "2026-08-31"},
+            "benchmarks": [],
+            "groups": [],
+            "news": [],
+            "errors": [],
+        }
+    )
+
+    assert "目标美股交易日：2026-08-31" in report
 
 
 def test_a_share_report_marks_stale_market_snapshot() -> None:

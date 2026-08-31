@@ -106,10 +106,13 @@ def _markdown_table(headers: list[str], rows: list[list[object]]) -> list[str]:
 
 
 def render_us_report(payload: dict[str, Any]) -> str:
+    market_session = payload.get("market_session", {})
     lines = [
         "# 09:00 美股隔夜数据",
         "",
         f"生成时间：{payload['generated_at']}",
+        "",
+        f"目标美股交易日：{market_session.get('target_session_date', '未知')}",
         "",
         f"SOP版本：{payload.get('sop_version', 'unversioned')}",
         "",

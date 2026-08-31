@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -10,8 +11,9 @@ from ashare_pulse.admin.personal import PersonalConfigStore
 from ashare_pulse.analysis.a_share_review import AShareReviewAnalyzer
 from ashare_pulse.analysis.taxonomy_audit import audit_taxonomy_and_graph
 from ashare_pulse.analysis.us_overnight import USOvernightAnalyzer
-from ashare_pulse.calendar import is_a_share_session
+from ashare_pulse.calendar import get_us_overnight_session, is_a_share_session
 from ashare_pulse.config import AppConfig, load_config
+from ashare_pulse.job_status import JobStatusStore
 from ashare_pulse.providers.akshare import AkshareProvider
 from ashare_pulse.providers.news import GoogleNewsRSSProvider
 from ashare_pulse.providers.tencent import TencentQuoteProvider
@@ -26,6 +28,8 @@ from ashare_pulse.reports import (
 )
 from ashare_pulse.storage import PulseRepository
 from ashare_pulse.tag_sync import read_generated_catalog
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,9 +46,39 @@ class PulseJobs:
         self.config = config
         self.timezone = ZoneInfo(config.timezone)
         self.writer = ReportWriter(config.reports_dir)
+        self.status_store = JobStatusStore(
+            config.data_dir / "job-status",
+            timezone=config.timezone,
+        )
 
     def _now(self) -> datetime:
         return datetime.now(self.timezone)
+
+    def _mirror_job_status(
+        self,
+        *,
+        run_id: str,
+        job_name: str,
+        status: str,
+        started_at: datetime,
+        finished_at: datetime,
+        message: str | None = None,
+        error: str | None = None,
+        metadata: dict[str, object] | None = None,
+    ) -> None:
+        try:
+            self.status_store.write(
+                run_id=run_id,
+                job_name=job_name,
+                status=status,
+                started_at=started_at,
+                finished_at=finished_at,
+                message=message,
+                error=error,
+                metadata=metadata,
+            )
+        except OSError as exc:
+            logger.warning("作业状态镜像写入失败 job=%s: %s", job_name, exc)
 
     def run_morning(self) -> JobResult:
         job_name = "morning"
@@ -53,9 +87,74 @@ class PulseJobs:
         with PulseRepository(self.config.database_path) as repository:
             repository.start_job(run_id, job_name, started_at)
             try:
+                session = get_us_overnight_session(
+                    started_at,
+                    review_timezone=self.config.timezone,
+                )
+            except Exception as exc:
+                finished_at = self._now()
+                repository.finish_job(
+                    run_id,
+                    finished_at=finished_at,
+                    status="failed",
+                    error=str(exc),
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=job_name,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    error=str(exc),
+                )
+                raise
+            if not session.is_open:
+                message = f"{session.session_date.isoformat()} 美股未开市，09:00 隔夜复盘已跳过"
+                metadata = {
+                    "reason": message,
+                    "market": session.market,
+                    "calendar": session.calendar,
+                    "target_session_date": session.session_date.isoformat(),
+                }
+                finished_at = self._now()
+                repository.finish_job(
+                    run_id,
+                    finished_at=finished_at,
+                    status="skipped",
+                    metadata=metadata,
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=job_name,
+                    status="skipped",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    message=message,
+                    metadata=metadata,
+                )
+                return JobResult(run_id, job_name, "skipped", message=message)
+            try:
                 with GoogleNewsRSSProvider() as news, TencentUSQuoteProvider() as market_data:
                     analyzer = USOvernightAnalyzer(market_data, news, self.config.settings)
                     payload, metrics = analyzer.run(started_at)
+                payload["market_session"] = {
+                    "market": session.market,
+                    "calendar": session.calendar,
+                    "target_session_date": session.session_date.isoformat(),
+                }
+                stale_metrics = [
+                    metric
+                    for metric in metrics
+                    if metric.error is None
+                    and metric.session_date is not None
+                    and metric.session_date != session.session_date.isoformat()
+                ]
+                if stale_metrics:
+                    symbols = "、".join(metric.symbol for metric in stale_metrics)
+                    payload.setdefault("errors", []).append(
+                        f"目标交易日为 {session.session_date.isoformat()}，"
+                        f"但以下行情尚未更新到目标日: {symbols}"
+                    )
                 markdown = render_us_report(payload)
                 report_path, _ = self.writer.write(
                     slug="0900-us-overnight",
@@ -69,14 +168,28 @@ class PulseJobs:
                     finished_at=self._now(),
                     status="success",
                     report_path=str(report_path),
-                    metadata={"warning_count": len(payload.get("errors", []))},
+                    metadata={
+                        "warning_count": len(payload.get("errors", [])),
+                        "market": session.market,
+                        "calendar": session.calendar,
+                        "target_session_date": session.session_date.isoformat(),
+                    },
                 )
                 return JobResult(run_id, job_name, "success", report_path)
             except Exception as exc:
+                finished_at = self._now()
                 repository.finish_job(
                     run_id,
-                    finished_at=self._now(),
+                    finished_at=finished_at,
                     status="failed",
+                    error=str(exc),
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=job_name,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
                     error=str(exc),
                 )
                 raise
@@ -88,13 +201,48 @@ class PulseJobs:
         started_at = self._now()
         with PulseRepository(self.config.database_path) as repository:
             repository.start_job(run_id, phase, started_at)
-            if not force and not is_a_share_session(started_at.date()):
-                message = f"{started_at.date().isoformat()} 不是A股交易日，任务已跳过"
+            try:
+                session_is_open = force or is_a_share_session(started_at.date())
+            except Exception as exc:
+                finished_at = self._now()
                 repository.finish_job(
                     run_id,
-                    finished_at=self._now(),
+                    finished_at=finished_at,
+                    status="failed",
+                    error=str(exc),
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=phase,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    error=str(exc),
+                )
+                raise
+            if not session_is_open:
+                message = f"{started_at.date().isoformat()} A股未开市，{phase} 复盘已跳过"
+                metadata = {
+                    "reason": message,
+                    "market": "A_SHARE",
+                    "calendar": "XSHG",
+                    "target_session_date": started_at.date().isoformat(),
+                }
+                finished_at = self._now()
+                repository.finish_job(
+                    run_id,
+                    finished_at=finished_at,
                     status="skipped",
-                    metadata={"reason": message},
+                    metadata=metadata,
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=phase,
+                    status="skipped",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    message=message,
+                    metadata=metadata,
                 )
                 return JobResult(run_id, phase, "skipped", message=message)
             try:
@@ -142,10 +290,19 @@ class PulseJobs:
                 )
                 return JobResult(run_id, phase, "success", report_path)
             except Exception as exc:
+                finished_at = self._now()
                 repository.finish_job(
                     run_id,
-                    finished_at=self._now(),
+                    finished_at=finished_at,
                     status="failed",
+                    error=str(exc),
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=phase,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
                     error=str(exc),
                 )
                 raise
@@ -188,10 +345,19 @@ class PulseJobs:
                 )
                 return JobResult(run_id, job_name, "success", report_path)
             except Exception as exc:
+                finished_at = self._now()
                 repository.finish_job(
                     run_id,
-                    finished_at=self._now(),
+                    finished_at=finished_at,
                     status="failed",
+                    error=str(exc),
+                )
+                self._mirror_job_status(
+                    run_id=run_id,
+                    job_name=job_name,
+                    status="failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
                     error=str(exc),
                 )
                 raise

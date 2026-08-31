@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.5.0"
+sop_version: "1.6.0"
 
 tag_catalog:
   # 自动标签过宽时不直接扩散为关联标的，避免“融资融券/制造业”等泛标签稀释归因。

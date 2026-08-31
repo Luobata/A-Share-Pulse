@@ -3,9 +3,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from ashare_pulse.calendar import is_a_share_session
+from ashare_pulse.calendar import get_us_overnight_session, is_a_share_session
 from ashare_pulse.config import ConfigError, load_config
 from ashare_pulse.history import HistoryDownloader
 from ashare_pulse.jobs import PulseJobs
@@ -84,7 +85,10 @@ def _run_doctor(config_dir: str | None) -> int:
     print(f"数据目录: {config.data_dir}")
     print(f"时区: {config.timezone}")
     print(f"持仓数: {len(config.holdings)}，启用板块数: {len(config.sector_map())}")
-    print(f"今天是否A股交易日: {is_a_share_session(date.today())}")
+    now = datetime.now(ZoneInfo(config.timezone))
+    us_session = get_us_overnight_session(now, review_timezone=config.timezone)
+    print(f"今天是否A股交易日: {is_a_share_session(now.date())}")
+    print(f"昨夜美股目标日: {us_session.session_date.isoformat()}，是否开市: {us_session.is_open}")
 
     market_etfs = config.settings.get("a_share", {}).get("market_etfs", [])
     if market_etfs:

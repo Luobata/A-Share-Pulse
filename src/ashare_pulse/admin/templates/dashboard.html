@@ -5,8 +5,8 @@
       <article class="session-hero">
         <div class="hero-kicker">
           <span>LATEST SESSION</span>
-          <span class="status-chip {{ 'has-warning' if latest.warning_count else 'is-ready' }}">
-            {{ latest.warning_count ~ ' 条提示' if latest.warning_count else '归档完成' }}
+          <span class="status-chip {{ 'has-warning' if latest.warning_count else ('is-ready' if latest.completion_pct == 100 else '') }}">
+            {{ latest.warning_count ~ ' 条提示' if latest.warning_count else (latest.accounted_count ~ '/' ~ report_slot_count ~ ' 节点已处理') }}
           </span>
         </div>
         <div class="date-lockup">
@@ -22,7 +22,7 @@
 
       <aside class="pulse-meter" style="--completion: {{ latest.completion_pct }}deg">
         <div class="meter-ring" style="--progress: {{ latest.completion_pct * 3.6 }}deg">
-          <div><strong>{{ latest.report_count }}</strong><span>/ {{ report_slot_count }} 节点</span></div>
+          <div><strong>{{ latest.accounted_count }}</strong><span>/ {{ report_slot_count }} 节点</span></div>
         </div>
         <dl>
           <div><dt>覆盖率</dt><dd>{{ latest.completion_pct }}%</dd></div>
@@ -34,7 +34,7 @@
 
     <section class="node-strip reveal delay-1" aria-label="最新复盘节点">
       {% for node in latest.nodes %}
-        <a class="node-card {{ 'is-missing' if not node.exists else '' }}" href="/reviews/{{ latest.date }}#{{ node.key }}">
+        <a class="node-card is-{{ node.status }}" href="/reviews/{{ latest.date }}#{{ node.key }}">
           <div class="node-time">{{ node.time }}</div>
           <div class="node-line"><i></i></div>
           <div class="node-copy">
@@ -43,12 +43,16 @@
             <small>
               {% if node.exists %}
                 {{ '有 ' ~ node.warning_count ~ ' 条数据提示' if node.warning_count else '报告与数据均已归档' }}
+              {% elif node.status == 'skipped' %}
+                {{ node.run_message or '目标市场未开市，已按规则跳过' }}
+              {% elif node.status == 'failed' %}
+                {{ node.run_message or '任务执行失败，请检查日志' }}
               {% else %}
                 尚无该节点报告
               {% endif %}
             </small>
           </div>
-          <b>{{ 'OPEN' if node.exists else 'WAIT' }}</b>
+          <b>{{ 'OPEN' if node.exists else ('SKIP' if node.status == 'skipped' else ('FAIL' if node.status == 'failed' else 'WAIT')) }}</b>
         </a>
       {% endfor %}
     </section>
@@ -72,7 +76,7 @@
           <header>
             <time>{{ node.time }}</time>
             <div><span>{{ node.eyebrow }}</span><strong>{{ node.title }}</strong></div>
-            <i class="{{ node.status if node.exists else 'planned' }}">{{ '已归档' if node.exists else '计划' }}</i>
+            <i class="{{ node.status if node.has_run or node.exists else 'planned' }}">{{ '已归档' if node.exists else ('已跳过' if node.status == 'skipped' else ('失败' if node.status == 'failed' else '计划')) }}</i>
           </header>
           <p>{{ node.expected_action }}</p>
           <dl>

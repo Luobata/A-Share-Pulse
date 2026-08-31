@@ -9,7 +9,7 @@
     <div class="detail-intro">
       <span class="overline">INTEGRATED DAILY REVIEW</span>
       <h2>当日复盘合辑</h2>
-      <p>{{ day.report_count }} 个观察节点，{{ day.warning_count }} 条数据提示。原始节点报告按时间顺序完整保留。</p>
+      <p>{{ day.report_count }} 份报告，{{ day.skipped_count }} 个休市跳过，{{ day.warning_count }} 条数据提示。原始节点报告按时间顺序完整保留。</p>
     </div>
     <div class="detail-actions">
       <a class="button ghost" href="/reviews/{{ day.date }}/combined.md">导出 Markdown</a>
@@ -31,18 +31,22 @@
 
   <section class="report-timeline reveal delay-2">
     {% for node in day.nodes %}
-      <article id="{{ node.key }}" class="report-node {{ 'is-missing' if not node.exists else '' }}" data-report-node="{{ node.key }}">
+      <article id="{{ node.key }}" class="report-node is-{{ node.status }}" data-report-node="{{ node.key }}">
         <aside class="report-stamp">
           <time>{{ node.time }}</time><span>{{ node.eyebrow }}</span><i></i>
         </aside>
         <div class="report-sheet">
           <header>
-            <div><span>NODE {{ loop.index | string }} / 03</span><h2>{{ node.title }}</h2></div>
+            <div><span>NODE {{ loop.index | string }} / 04</span><h2>{{ node.title }}</h2></div>
             <div class="sheet-meta">
               {% if node.exists %}
                 <span class="status-chip {{ 'has-warning' if node.warning_count else 'is-ready' }}">
                   {{ node.warning_count ~ ' 条提示' if node.warning_count else '已归档' }}
                 </span>
+              {% elif node.status == 'skipped' %}
+                <span class="status-chip is-skipped">休市跳过</span>
+              {% elif node.status == 'failed' %}
+                <span class="status-chip is-failed">执行失败</span>
               {% else %}
                 <span class="status-chip">无报告</span>
               {% endif %}
@@ -50,6 +54,10 @@
           </header>
           {% if node.markdown_html %}
             <div class="markdown-body">{{ node.markdown_html | safe }}</div>
+          {% elif node.status == 'skipped' %}
+            <div class="missing-report is-skipped"><span>MARKET CLOSED / SKIPPED</span><h3>目标市场未开市，本节点已按规则跳过</h3><p>{{ node.run_message or '没有抓取行情、新闻，也没有生成复盘报告。' }}</p></div>
+          {% elif node.status == 'failed' %}
+            <div class="missing-report is-failed"><span>JOB FAILED</span><h3>任务已执行但未完成</h3><p>{{ node.run_message or '请检查本机任务日志与数据接口。' }}</p></div>
           {% else %}
             <div class="missing-report"><span>EMPTY NODE</span><h3>该时点没有可用报告</h3><p>可能是非交易日、任务未执行或历史数据尚未补齐。</p></div>
           {% endif %}

@@ -84,7 +84,10 @@ def _tag_priority(item: dict[str, Any]) -> tuple[Any, ...]:
 def create_app(config_dir: str | Path | None = None) -> FastAPI:
     initial_config = load_config(config_dir)
     resolved_config_dir = initial_config.config_dir
-    archive = ReviewArchive(initial_config.reports_dir)
+    archive = ReviewArchive(
+        initial_config.reports_dir,
+        job_status_dir=initial_config.data_dir / "job-status",
+    )
     personal = PersonalConfigStore(resolved_config_dir)
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     templates.env.filters["pct"] = _pct

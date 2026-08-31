@@ -16,9 +16,9 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "time": "09:00",
         "title": "隔夜与开盘前",
         "eyebrow": "OVERNIGHT",
-        "expected_action": "检索隔夜变化，归档量能与资讯入口",
+        "expected_action": "先校验昨夜是否开市；开市才检索变化并归档量能与资讯入口",
         "expected_scope": "美股四类指数代理、科技与半导体主题；主题可继续配置扩展",
-        "data_cutoff": "上一美股交易日完整收盘",
+        "data_cutoff": "北京时间上一自然日确有美股交易时的完整收盘；未开市则跳过",
         "expected_checks": ("指数与主题涨跌", "放量 / 缩量", "新闻检索"),
     },
     {
@@ -88,8 +88,14 @@ def _number(value: Any) -> float | None:
 
 
 class ReviewArchive:
-    def __init__(self, reports_dir: Path) -> None:
+    def __init__(
+        self,
+        reports_dir: Path,
+        *,
+        job_status_dir: Path | None = None,
+    ) -> None:
         self.reports_dir = reports_dir
+        self.job_status_dir = job_status_dir
 
     @staticmethod
     def validate_day(day: str) -> str:
@@ -113,7 +119,28 @@ class ReviewArchive:
             reverse=True,
         )
 
-    def _node(self, directory: Path, slot: dict[str, Any], *, include_body: bool) -> dict[str, Any]:
+    def _job_statuses(self) -> dict[str, dict[str, dict[str, Any]]]:
+        if self.job_status_dir is None or not self.job_status_dir.exists():
+            return {}
+        result: dict[str, dict[str, dict[str, Any]]] = {}
+        for day_directory in self.job_status_dir.iterdir():
+            if not day_directory.is_dir() or not _DATE_DIRECTORY.fullmatch(day_directory.name):
+                continue
+            for status_path in day_directory.glob("*.json"):
+                payload = _safe_json(status_path)
+                job_name = str(payload.get("job_name") or status_path.stem)
+                if job_name:
+                    result.setdefault(day_directory.name, {})[job_name] = payload
+        return result
+
+    def _node(
+        self,
+        directory: Path,
+        slot: dict[str, Any],
+        *,
+        include_body: bool,
+        job_status: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         markdown_path = directory / f"{slot['slug']}.md"
         json_path = directory / f"{slot['slug']}.json"
         exists = markdown_path.exists() or json_path.exists()
@@ -142,16 +169,29 @@ class ReviewArchive:
                 markdown_source = ""
         holdings = payload.get("holdings", [])
         benchmarks = payload.get("benchmarks", [])
+        run_status = str((job_status or {}).get("status") or "")
+        if exists:
+            status = "warning" if warning_count else "success"
+        elif run_status == "skipped":
+            status = "skipped"
+        elif run_status == "failed":
+            status = "failed"
+        elif run_status == "running":
+            status = "running"
+        else:
+            status = "missing"
         return {
             **slot,
             "exists": exists,
-            "status": (
-                "warning" if exists and warning_count else ("success" if exists else "missing")
-            ),
+            "accounted": exists or status == "skipped",
+            "has_run": job_status is not None,
+            "status": status,
+            "run_status": run_status or None,
+            "run_message": (job_status or {}).get("message"),
             "warning_count": warning_count,
             "errors": errors,
             "audit_status": audit_summary.get("status"),
-            "generated_at": generated_at,
+            "generated_at": generated_at or (job_status or {}).get("started_at"),
             "market_change_pct": _number(market.get("change_pct_median")),
             "sentiment_score": _number(sentiment_market.get("score")),
             "sentiment_label": sentiment_market.get("label"),
@@ -164,21 +204,41 @@ class ReviewArchive:
             "payload": payload if include_body else None,
         }
 
-    def get_day(self, day: str, *, include_body: bool = True) -> dict[str, Any] | None:
+    def get_day(
+        self,
+        day: str,
+        *,
+        include_body: bool = True,
+        _statuses: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
         validated = self.validate_day(day)
         directory = self.reports_dir / validated
-        if not directory.exists():
+        statuses = _statuses if _statuses is not None else self._job_statuses().get(validated, {})
+        if not directory.exists() and not statuses:
             return None
         parsed_date = date.fromisoformat(validated)
-        nodes = [self._node(directory, slot, include_body=include_body) for slot in REPORT_SLOTS]
+        nodes = [
+            self._node(
+                directory,
+                slot,
+                include_body=include_body,
+                job_status=statuses.get(str(slot["key"])),
+            )
+            for slot in REPORT_SLOTS
+        ]
         existing = [node for node in nodes if node["exists"]]
-        if not existing:
+        run_nodes = [node for node in nodes if node["has_run"]]
+        if not existing and not run_nodes:
             return None
-        generated_values = [str(node["generated_at"]) for node in existing if node["generated_at"]]
-        close_or_latest = next(
+        generated_values = [str(node["generated_at"]) for node in nodes if node["generated_at"]]
+        representative = next(
             (node for node in nodes if node["key"] == "close" and node["exists"]),
-            next((node for node in reversed(nodes) if node["exists"]), existing[-1]),
+            next(
+                (node for node in reversed(nodes) if node["exists"]),
+                next((node for node in reversed(nodes) if node["has_run"]), nodes[0]),
+            ),
         )
+        accounted = [node for node in nodes if node["accounted"]]
         return {
             "date": validated,
             "date_display": f"{parsed_date.month}月{parsed_date.day}日",
@@ -186,22 +246,34 @@ class ReviewArchive:
             "is_weekend": parsed_date.weekday() >= 5,
             "nodes": nodes,
             "report_count": len(existing),
-            "completion_pct": round(len(existing) / len(REPORT_SLOTS) * 100),
+            "accounted_count": len(accounted),
+            "skipped_count": sum(node["status"] == "skipped" for node in nodes),
+            "failed_count": sum(node["status"] == "failed" for node in nodes),
+            "completion_pct": round(len(accounted) / len(REPORT_SLOTS) * 100),
             "warning_count": sum(int(node["warning_count"]) for node in existing),
             "generated_at": max(generated_values, default=None),
-            "market_change_pct": close_or_latest.get("market_change_pct"),
-            "sentiment_score": close_or_latest.get("sentiment_score"),
-            "sentiment_label": close_or_latest.get("sentiment_label"),
+            "market_change_pct": representative.get("market_change_pct"),
+            "sentiment_score": representative.get("sentiment_score"),
+            "sentiment_label": representative.get("sentiment_label"),
             "holding_count": max((int(node["holding_count"]) for node in existing), default=0),
         }
 
     def list_days(self, *, limit: int = 120, query: str | None = None) -> list[dict[str, Any]]:
         normalized_query = (query or "").strip().lower()
         results: list[dict[str, Any]] = []
-        for directory in self._day_directories():
-            if normalized_query and normalized_query not in directory.name.lower():
+        statuses = self._job_statuses()
+        day_names = sorted(
+            {directory.name for directory in self._day_directories()} | set(statuses),
+            reverse=True,
+        )
+        for day_name in day_names:
+            if normalized_query and normalized_query not in day_name.lower():
                 continue
-            item = self.get_day(directory.name, include_body=False)
+            item = self.get_day(
+                day_name,
+                include_body=False,
+                _statuses=statuses.get(day_name, {}),
+            )
             if item:
                 results.append(item)
             if len(results) >= max(1, min(limit, 1000)):
