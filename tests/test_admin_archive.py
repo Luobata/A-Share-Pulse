@@ -41,13 +41,29 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
         reports_dir,
         "2026-08-28",
         "1630-close",
-        markdown="# 收盘\n\n| 项目 | 结果 |\n|---|---|\n| 大盘 | 偏强 |",
+        markdown=(
+            "# 收盘\n\n| 项目 | 结果 |\n|---|---|\n| 大盘 | 偏强 |\n\n"
+            "<!-- ashare-pulse:sentiment-history-chart -->"
+        ),
         payload={
             "generated_at": "2026-08-28T16:30:00+08:00",
             "errors": ["测试提示"],
             "holdings": [{"symbol": "sh600001"}],
             "market": {"change_pct_median": 1.25},
-            "daily_sentiment": {"market": {"aggregate": {"score": 25, "label": "偏强"}}},
+            "daily_sentiment": {
+                "market": {
+                    "aggregate": {
+                        "score": 25,
+                        "emotion_score": 62.5,
+                        "emotion_label": "偏强",
+                    }
+                },
+                "history": {
+                    "session_count": 2,
+                    "dates": ["2026-08-27", "2026-08-28"],
+                    "groups": [],
+                },
+            },
         },
     )
     _report(
@@ -85,6 +101,7 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
     assert days[0]["completion_pct"] == 100
     assert days[0]["warning_count"] == 3
     assert days[0]["market_change_pct"] == 1.25
+    assert days[0]["sentiment_score"] == 62.5
     assert days[0]["sentiment_label"] == "偏强"
 
     detail = archive.get_day("2026-08-28")
@@ -93,6 +110,8 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
     assert "<script>" not in morning_html
     assert "&lt;script&gt;" in morning_html
     assert "<table>" in detail["nodes"][2]["markdown_html"]
+    assert "data-sentiment-history-slot" in detail["nodes"][2]["markdown_html"]
+    assert detail["nodes"][2]["sentiment_history"]["session_count"] == 2
     assert detail["nodes"][1]["status"] == "skipped"
     assert detail["nodes"][1]["accounted"] is True
     assert "A股未开市" in detail["nodes"][1]["run_message"]

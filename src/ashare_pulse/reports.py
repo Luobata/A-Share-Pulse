@@ -5,6 +5,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+SENTIMENT_HISTORY_MARKER = "<!-- ashare-pulse:sentiment-history-chart -->"
+
 
 def _cell(value: object) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ")
@@ -72,10 +74,50 @@ def _sentiment_asset_cell(asset: dict[str, Any], window: int) -> str:
     return position
 
 
+def _emotion_score(item: dict[str, Any]) -> float | None:
+    value = item.get("emotion_score")
+    if value is not None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+    legacy = item.get("score")
+    if legacy is not None:
+        try:
+            return (float(legacy) + 100) / 2
+        except (TypeError, ValueError):
+            return None
+    position_scores = {"above": 100.0, "equal": 50.0, "below": 0.0}
+    scores = [
+        position_scores[row["position"]]
+        for row in item.get("windows", {}).values()
+        if row.get("valid") and row.get("position") in position_scores
+    ]
+    return sum(scores) / len(scores) if scores else None
+
+
+def _emotion_label(item: dict[str, Any]) -> str:
+    return str(item.get("emotion_label") or item.get("label") or "无数据")
+
+
+def _emotion_group_window_cell(group: dict[str, Any], window: int) -> str:
+    row = group.get("windows", {}).get(str(window), {})
+    if not row.get("valid_count"):
+        return "—"
+    score = row.get("emotion_score")
+    if score is None and row.get("net_breadth_pct") is not None:
+        score = (float(row["net_breadth_pct"]) + 100) / 2
+    score_text = f"{float(score):.1f}" if score is not None else "—"
+    return (
+        f"{score_text}（上{row.get('above_count', 0)}/下{row.get('below_count', 0)}"
+        f"/平{row.get('equal_count', 0)}）"
+    )
+
+
 def _sentiment_group_rows(groups: list[dict[str, Any]], windows: list[int]) -> list[list[object]]:
     rows: list[list[object]] = []
     for group in groups:
-        score = group.get("score")
+        score = _emotion_score(group)
         rows.append(
             [
                 group.get("name"),
@@ -85,13 +127,169 @@ def _sentiment_group_rows(groups: list[dict[str, Any]], windows: list[int]) -> l
                 ),
                 *[_sentiment_window_cell(group, window) for window in windows],
                 (
-                    f"{float(score):+.1f} / {group.get('label')}"
+                    f"{float(score):.1f} / {_emotion_label(group)}"
                     if score is not None
-                    else group.get("label", "无数据")
+                    else _emotion_label(group)
                 ),
             ]
         )
     return rows
+
+
+def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
+    market = payload.get("market", {})
+    sectors = payload.get("sectors", [])
+    daily_sentiment = payload.get("daily_sentiment", {})
+    lines = ["## 当日复盘", ""]
+    if market.get("data_as_of"):
+        lines.extend([f"行情量能截至：{market.get('data_as_of')}。", ""])
+
+    volume_rows: list[list[object]] = []
+    market_etfs = market.get("etfs", [])
+    if market_etfs:
+        market_sample_count = market.get("volume_sample_count")
+        if market_sample_count is None:
+            market_sample_count = sum(item.get("volume_ratio") is not None for item in market_etfs)
+        volume_rows.append(
+            [
+                "大盘",
+                "宽基ETF综合",
+                market.get("volume_reference") or "配置宽基指数ETF量比中位数",
+                _fmt_ratio(market.get("volume_ratio_median")),
+                market.get("volume_state") or "—",
+                f"{market_sample_count}/{market.get('configured_etf_count', len(market_etfs))}",
+            ]
+        )
+    volume_rows.extend(
+        [
+            "指数",
+            item.get("name") or item.get("symbol"),
+            "单只宽基ETF代理",
+            _fmt_ratio(item.get("volume_ratio")),
+            item.get("volume_state") or "—",
+            "1/1" if item.get("volume_ratio") is not None else "0/1",
+        ]
+        for item in market_etfs
+    )
+    volume_rows.extend(
+        [
+            "板块",
+            item.get("name"),
+            item.get("volume_reference") or "板块成分量比中位数",
+            _fmt_ratio(item.get("volume_ratio_median")),
+            item.get("volume_state") or "—",
+            (
+                f"{item.get('volume_sample_count', item.get('member_count', 0))}/"
+                f"{item.get('member_count', 0)}"
+            ),
+        ]
+        for item in sectors
+    )
+    lines.extend(["### 当日量能", ""])
+    lines.extend(
+        _markdown_table(
+            ["范围", "名称", "取值口径", "量比", "缩量/放量", "有效/配置"],
+            volume_rows,
+        )
+    )
+    lines.extend(
+        [
+            "",
+            f"量能口径：{payload.get('methodology', {}).get('volume') or '—'}",
+            "",
+        ]
+    )
+
+    if not daily_sentiment.get("enabled"):
+        lines.extend(["### 情绪指标", "", "本节点未启用日 K 情绪计算。", ""])
+        return lines
+
+    windows = [int(value) for value in daily_sentiment.get("windows", [5, 10, 20, 30])]
+    actual_cutoff = daily_sentiment.get("as_of_date")
+    requested_cutoff = daily_sentiment.get("requested_cutoff")
+    cutoff_text = f"日 K 情绪实际截至：{actual_cutoff or '—'}"
+    if requested_cutoff and requested_cutoff != actual_cutoff:
+        cutoff_text += f"（请求截止 {requested_cutoff}，已回落到最近完整交易日）"
+    emotion_rows: list[list[object]] = []
+    aggregate = daily_sentiment.get("market", {}).get("aggregate")
+    if aggregate:
+        emotion_rows.append(
+            [
+                "大盘",
+                aggregate.get("name"),
+                (
+                    f"{aggregate.get('available_member_count', 0)}/"
+                    f"{aggregate.get('configured_member_count', 0)}"
+                ),
+                *[_emotion_group_window_cell(aggregate, window) for window in windows],
+                (
+                    f"{_emotion_score(aggregate):.1f} / {_emotion_label(aggregate)}"
+                    if _emotion_score(aggregate) is not None
+                    else "无数据"
+                ),
+            ]
+        )
+    emotion_rows.extend(
+        [
+            "指数",
+            item.get("name") or item.get("symbol"),
+            f"{item.get('valid_window_count', 0)}/{len(windows)}周期",
+            *[_sentiment_asset_cell(item, window) for window in windows],
+            (
+                f"{_emotion_score(item):.1f} / {_emotion_label(item)}"
+                if _emotion_score(item) is not None
+                else "无数据"
+            ),
+        ]
+        for item in daily_sentiment.get("market", {}).get("assets", [])
+    )
+    emotion_rows.extend(
+        [
+            "板块",
+            item.get("name"),
+            f"{item.get('available_member_count', 0)}/{item.get('configured_member_count', 0)}",
+            *[_emotion_group_window_cell(item, window) for window in windows],
+            (
+                f"{_emotion_score(item):.1f} / {_emotion_label(item)}"
+                if _emotion_score(item) is not None
+                else "无数据"
+            ),
+        ]
+        for item in daily_sentiment.get("industry_groups", [])
+    )
+    lines.extend(
+        [
+            "### 0–100 情绪评分",
+            "",
+            cutoff_text + "。",
+            "",
+            f"评分口径：{daily_sentiment.get('score_methodology') or '—'}。",
+            "",
+        ]
+    )
+    lines.extend(
+        _markdown_table(
+            ["范围", "名称", "有效样本", *(f"MA{window}" for window in windows), "情绪分"],
+            emotion_rows,
+        )
+    )
+    history = daily_sentiment.get("history", {})
+    if history.get("session_count"):
+        lines.extend(
+            [
+                "",
+                "### 过去30个交易日情绪分曲线",
+                "",
+                (
+                    f"实际覆盖 {history.get('session_count')} 个交易日；"
+                    f"{history.get('methodology') or '完整点位保存在同目录 JSON'}。"
+                ),
+                "",
+                SENTIMENT_HISTORY_MARKER,
+                "",
+            ]
+        )
+    return lines
 
 
 def _intraday_trend_cell(comparisons: list[dict[str, Any]], reference_type: str) -> str:
@@ -269,6 +467,7 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                 "",
             ]
         )
+    lines.extend(_daily_review_lines(payload))
     summary = payload.get("portfolio_summary", {})
     if summary.get("holding_count"):
         strongest = "、".join(
@@ -569,7 +768,7 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                 "",
             ]
         )
-        headers = ["范围", "有效/配置", *(f"MA{window}" for window in windows), "综合"]
+        headers = ["范围", "有效/配置", *(f"MA{window}" for window in windows), "情绪分"]
         market = daily_sentiment.get("market", {})
         aggregate = market.get("aggregate")
         lines.extend(
@@ -586,6 +785,11 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                 item.get("session_date") or "—",
                 _fmt_number(item.get("close"), 3),
                 *[_sentiment_asset_cell(item, window) for window in windows],
+                (
+                    f"{_emotion_score(item):.1f} / {_emotion_label(item)}"
+                    if _emotion_score(item) is not None
+                    else "无数据"
+                ),
             ]
             for item in market.get("assets", [])
         ]
@@ -597,6 +801,7 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                     "交易日",
                     "收盘",
                     *(f"MA{window}" for window in windows),
+                    "情绪分",
                 ],
                 market_asset_rows,
             )

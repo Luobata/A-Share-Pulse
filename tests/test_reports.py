@@ -340,29 +340,56 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
         "crossed_above_count": 1,
         "crossed_below_count": 1,
         "net_breadth_pct": 0,
+        "emotion_score": 50,
     }
     group = {
         "name": "游戏",
         "available_member_count": 2,
         "configured_member_count": 2,
         "score": 0,
+        "emotion_score": 50,
+        "emotion_label": "中性",
         "label": "中性",
         "windows": {str(value): window for value in [5, 10, 20, 30]},
     }
     payload = {
         "job": "close",
         "generated_at": "2026-08-28T16:30:00+08:00",
-        "market": {"data_as_of": "2026-08-28T15:00:00+08:00", "etfs": []},
+        "market": {
+            "data_as_of": "2026-08-28T15:00:00+08:00",
+            "volume_ratio_median": 1.25,
+            "volume_state": "放量",
+            "volume_sample_count": 1,
+            "configured_etf_count": 1,
+            "etfs": [
+                {
+                    "name": "中证1000ETF",
+                    "symbol": "sh512100",
+                    "price": 3.2,
+                    "volume_ratio": 1.25,
+                    "volume_state": "放量",
+                }
+            ],
+        },
         "portfolio_summary": {},
         "holdings": [],
-        "sectors": [],
+        "sectors": [
+            {
+                "name": "游戏",
+                "member_count": 2,
+                "volume_sample_count": 2,
+                "volume_reference": "板块成分中位",
+                "volume_ratio_median": 0.72,
+                "volume_state": "缩量",
+            }
+        ],
         "daily_sentiment": {
             "enabled": True,
             "as_of_date": "2026-08-28",
             "requested_cutoff": "2026-08-28",
             "windows": [5, 10, 20, 30],
             "methodology": "收盘价相对均线",
-            "score_methodology": "净广度等权平均",
+            "score_methodology": "0–100情绪分",
             "market": {
                 "aggregate": {**group, "name": "大盘指数ETF代理"},
                 "assets": [
@@ -371,6 +398,9 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
                         "symbol": "sh512100",
                         "session_date": "2026-08-28",
                         "close": 3.2,
+                        "emotion_score": 100,
+                        "emotion_label": "强势",
+                        "valid_window_count": 4,
                         "windows": {
                             str(value): {
                                 "valid": True,
@@ -385,16 +415,51 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
             },
             "industry_groups": [group],
             "sector_groups": [{**group, "name": "CPO"}],
+            "history": {
+                "session_count": 2,
+                "requested_sessions": 30,
+                "dates": ["2026-08-27", "2026-08-28"],
+                "methodology": "只使用观察日及此前数据",
+                "groups": [
+                    {
+                        "id": "market_indices",
+                        "title": "大盘与宽基指数代理",
+                        "series": [
+                            {
+                                "id": "market_proxy",
+                                "name": "大盘综合",
+                                "points": [
+                                    {"date": "2026-08-27", "score": 45},
+                                    {"date": "2026-08-28", "score": 50},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
         },
         "errors": [],
-        "methodology": {"volume": "v", "patterns": "p", "alignment": "a"},
+        "methodology": {
+            "volume": "低于0.80x为缩量，高于1.20x为放量",
+            "patterns": "p",
+            "alignment": "a",
+        },
     }
 
     report = render_a_share_report(payload)
 
+    assert report.index("## 当日复盘") < report.index("## 大盘代理ETF")
+    assert "### 当日量能" in report
+    assert "| 大盘 | 宽基ETF综合 | 配置宽基指数ETF量比中位数 | 1.25x | 放量 | 1/1 |" in report
+    assert "| 板块 | 游戏 | 板块成分中位 | 0.72x | 缩量 | 2/2 |" in report
+    assert "### 0–100 情绪评分" in report
+    assert "| 指数 | 中证1000ETF | 4/4周期 | 上方/上穿 |" in report
+    assert "### 过去30个交易日情绪分曲线" in report
+    assert "<!-- ashare-pulse:sentiment-history-chart -->" in report
     assert "## 每日均线情绪广度" in report
     assert "| 大盘指数ETF代理 | 2/2 |" in report
     assert "上1/下1/平0；上穿1/下破1；净+0" in report
     assert "| 中证1000ETF | sh512100 | 2026-08-28 | 3.200 | 上方/上穿 |" in report
+    assert "| 100.0 / 强势 |" in report
     assert "### 行业/关注板块" in report
     assert "### 独立标签板块" in report

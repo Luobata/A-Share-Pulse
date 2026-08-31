@@ -1,6 +1,6 @@
 timezone: Asia/Shanghai
 data_dir: data
-sop_version: "1.7.0"
+sop_version: "1.8.0"
 
 tag_catalog:
   # 自动标签过宽时不直接扩散为关联标的，避免“融资融券/制造业”等泛标签稀释归因。
@@ -131,8 +131,15 @@ analysis:
     enabled: true
     phases: [intraday, close]
     history_calendar_days: 120
+    history_sessions: 30
     fetch_workers: 8
     windows: [5, 10, 20, 30]
+    emotion_score_thresholds:
+      strong_at: 70
+      positive_at: 57.5
+      negative_at: 42.5
+      weak_at: 30
+    # 兼容旧 JSON 的 -100~+100 净广度分级；主报告使用上方的 0~100 情绪分。
     score_thresholds:
       strong_at: 40
       positive_at: 15

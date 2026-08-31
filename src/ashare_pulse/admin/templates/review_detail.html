@@ -21,9 +21,9 @@
   </section>
 
   <nav class="report-filter reveal delay-1" aria-label="报告筛选">
-    <button class="is-active" data-report-filter="all">全部节点</button>
+    <button class="is-active" data-report-filter="all" aria-pressed="true">全部节点</button>
     {% for node in day.nodes %}
-      <button data-report-filter="{{ node.key }}" {{ 'disabled' if not node.exists else '' }}>
+      <button data-report-filter="{{ node.key }}" aria-pressed="false" {{ 'disabled' if not node.exists else '' }}>
         <span>{{ node.time }}</span>{{ node.title }}<i class="{{ node.status }}"></i>
       </button>
     {% endfor %}
@@ -54,6 +54,9 @@
           </header>
           {% if node.markdown_html %}
             <div class="markdown-body">{{ node.markdown_html | safe }}</div>
+            {% if node.sentiment_history %}
+              <script type="application/json" data-sentiment-history-data>{{ node.sentiment_history | tojson }}</script>
+            {% endif %}
           {% elif node.status == 'skipped' %}
             <div class="missing-report is-skipped"><span>MARKET CLOSED / SKIPPED</span><h3>目标市场未开市，本节点已按规则跳过</h3><p>{{ node.run_message or '没有抓取行情、新闻，也没有生成复盘报告。' }}</p></div>
           {% elif node.status == 'failed' %}

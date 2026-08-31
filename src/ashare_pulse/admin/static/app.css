@@ -775,7 +775,7 @@ a {
 .report-filter button i.skipped { background: var(--cyan); }
 .report-filter button i.failed { background: var(--up); }
 
-.report-timeline { position: relative; }
+.report-timeline { position: relative; scroll-margin-top: 70px; }
 .report-timeline::before { content: ""; position: absolute; top: 0; bottom: 0; left: 86px; width: 1px; background: linear-gradient(var(--accent), var(--line) 28%, var(--line)); }
 .report-node { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 30px; margin-bottom: 38px; scroll-margin-top: 80px; }
 .report-node[hidden] { display: none; }
@@ -809,6 +809,31 @@ a {
 .markdown-body thead { color: var(--accent); background: rgba(246,185,76,.05); }
 .markdown-body th, .markdown-body td { min-width: 92px; padding: 10px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .markdown-body th { font-weight: 500; }
+.sentiment-history-slot { margin: 22px 0 10px; }
+.sentiment-chart-deck { display: grid; gap: 16px; font-family: var(--body); }
+.sentiment-chart-panel { overflow: hidden; border: 1px solid var(--line-strong); background: linear-gradient(145deg, rgba(116,201,194,.035), transparent 42%), #0b1417; }
+.sentiment-chart-panel > header { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 13px 17px; border-bottom: 1px solid var(--line); }
+.sentiment-chart-panel > header span, .sentiment-chart-panel > header h4 { display: block; }
+.sentiment-chart-panel > header span { color: var(--accent); font-family: var(--data); font-size: 7px; letter-spacing: .16em; }
+.sentiment-chart-panel > header h4 { margin: 2px 0 0; color: #fff7df; font-family: var(--display); font-size: 17px; font-weight: 500; }
+.sentiment-chart-panel > header small { color: var(--paper-muted); font-family: var(--data); font-size: 8px; white-space: nowrap; }
+.sentiment-chart-legend { display: flex; flex-wrap: wrap; gap: 5px; padding: 11px 15px 3px; }
+.sentiment-legend-item { min-width: 118px; display: grid; grid-template-columns: 7px minmax(0,1fr) auto; align-items: center; gap: 7px; padding: 6px 8px; color: var(--paper-muted); border: 1px solid transparent; background: transparent; text-align: left; cursor: pointer; transition: 150ms ease; }
+.sentiment-legend-item:hover { color: var(--paper); border-color: var(--line); background: rgba(255,255,255,.018); }
+.sentiment-legend-item i { width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+.sentiment-legend-item span { overflow: hidden; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.sentiment-legend-item strong { color: #fff7df; font-family: var(--data); font-size: 10px; font-weight: 400; }
+.sentiment-legend-item.is-muted { opacity: .32; }
+.sentiment-chart-panel svg { width: 100%; height: auto; display: block; padding: 0 8px 4px; overflow: visible; }
+.sentiment-grid { stroke: rgba(198,221,214,.1); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sentiment-grid.is-neutral { stroke: rgba(246,185,76,.25); stroke-dasharray: 4 6; }
+.sentiment-axis-label { fill: #66746f; font-family: var(--data); font-size: 9px; }
+.sentiment-axis-label.is-date { fill: #7f8d88; letter-spacing: .05em; }
+.sentiment-series { opacity: 1; transition: opacity 160ms ease; }
+.sentiment-series.is-muted { opacity: .07; pointer-events: none; }
+.sentiment-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.sentiment-point-hit { fill: transparent; pointer-events: all; }
+.sentiment-latest-point { stroke: #0b1417; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .missing-report { padding: 74px 30px; text-align: center; }
 .missing-report > span { color: var(--paper-muted); font-family: var(--data); font-size: 9px; letter-spacing: .18em; }
 .missing-report h3 { margin: 12px 0 4px; font-family: var(--display); font-size: 22px; font-weight: 500; }
@@ -1084,6 +1109,12 @@ a {
   .markdown-body { padding: 24px 18px; font-size: 13px; }
   .markdown-body h1 { font-size: 27px; }
   .markdown-body h2 { font-size: 21px; }
+  .sentiment-chart-panel > header { align-items: flex-start; }
+  .sentiment-chart-panel > header small { white-space: normal; text-align: right; }
+  .sentiment-chart-legend { padding-inline: 10px; }
+  .sentiment-legend-item { min-width: calc(50% - 3px); }
+  .sentiment-chart-panel svg { min-width: 620px; }
+  .sentiment-chart-panel { overflow-x: auto; }
   .position-summary { grid-template-columns: 1fr 1fr; }
   .management-grid { grid-template-columns: 1fr; }
   .asset-row, .holding-row, .watch-row { grid-template-columns: 34px 1fr auto; }

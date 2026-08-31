@@ -76,9 +76,27 @@ def test_daily_sentiment_groups_market_industry_and_tag_sector(tmp_path: Path) -
     assert market_ma5["crossed_below_count"] == 1
     assert result["market"]["aggregate"]["score"] == 0
     assert copysign(1, result["market"]["aggregate"]["score"]) == 1
+    assert result["market"]["aggregate"]["emotion_score"] == 50
+    assert result["market"]["assets"][0]["emotion_score"] == 100
+    assert result["market"]["assets"][1]["emotion_score"] == 0
     assert result["industry_groups"][0]["label"] == "中性"
     assert result["sector_groups"][0]["score"] == 100
+    assert result["sector_groups"][0]["emotion_score"] == 100
     assert result["sector_groups"][0]["label"] == "强势"
+    assert result["history"]["session_count"] == 30
+    assert result["history"]["dates"][-1] == "2026-08-31"
+    assert [group["id"] for group in result["history"]["groups"]] == [
+        "market_indices",
+        "industry_groups",
+    ]
+    market_history = result["history"]["groups"][0]["series"]
+    assert [item["name"] for item in market_history] == [
+        "大盘综合",
+        "sh600001",
+        "sh600002",
+    ]
+    assert market_history[0]["points"][-1]["score"] == 50
+    assert market_history[1]["points"][-1]["score"] == 100
 
 
 def test_daily_sentiment_excludes_stale_member_from_target_session(tmp_path: Path) -> None:
@@ -105,3 +123,26 @@ def test_daily_sentiment_excludes_stale_member_from_target_session(tmp_path: Pat
     market = result["market"]["aggregate"]
     assert market["available_member_count"] == 1
     assert market["stale_symbols"] == ["sh600002"]
+
+
+def test_daily_sentiment_history_does_not_use_future_close(tmp_path: Path) -> None:
+    config = AppConfig(
+        config_dir=tmp_path,
+        data_dir=tmp_path / "data",
+        timezone="Asia/Shanghai",
+        settings={"a_share": {"market_etfs": ["sh600001"]}},
+    )
+
+    result = build_daily_sentiment(
+        config=config,
+        frames={"sh600001": _frame(12)},
+        quote_map={},
+        sector_members={},
+        as_of_date=date(2026, 8, 28),
+        settings={"windows": [5, 10, 20, 30], "history_sessions": 30},
+    )
+
+    assert result["as_of_date"] == "2026-08-28"
+    assert result["market"]["assets"][0]["emotion_score"] == 50
+    assert result["history"]["dates"][-1] == "2026-08-28"
+    assert all(item <= "2026-08-28" for item in result["history"]["dates"])

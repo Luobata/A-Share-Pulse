@@ -54,9 +54,24 @@ a_share:
     )
     output = tmp_path / "data" / "reports" / "2026-08-28"
     output.mkdir(parents=True)
-    (output / "1630-close.md").write_text("# 收盘复盘\n\n正常归档。", encoding="utf-8")
+    (output / "1630-close.md").write_text(
+        "# 收盘复盘\n\n正常归档。\n\n<!-- ashare-pulse:sentiment-history-chart -->",
+        encoding="utf-8",
+    )
     (output / "1630-close.json").write_text(
-        json.dumps({"generated_at": "2026-08-28T16:30:00+08:00", "errors": []}),
+        json.dumps(
+            {
+                "generated_at": "2026-08-28T16:30:00+08:00",
+                "errors": [],
+                "daily_sentiment": {
+                    "history": {
+                        "session_count": 1,
+                        "dates": ["2026-08-28"],
+                        "groups": [],
+                    }
+                },
+            }
+        ),
         encoding="utf-8",
     )
     return config_dir
@@ -76,7 +91,11 @@ def test_admin_pages_and_personal_crud(tmp_path: Path) -> None:
             assert "/ 4 节点" in dashboard
             assert "标签与图谱巡检" in dashboard
             assert (await client.get("/reviews")).status_code == 200
-            assert (await client.get("/reviews/2026-08-28")).status_code == 200
+            detail = await client.get("/reviews/2026-08-28")
+            assert detail.status_code == 200
+            assert "data-sentiment-history-slot" in detail.text
+            assert "data-sentiment-history-data" in detail.text
+            assert 'aria-pressed="true"' in detail.text
             combined = await client.get("/reviews/2026-08-28/combined.md")
             assert combined.status_code == 200
             assert "每日复盘合辑" in combined.text

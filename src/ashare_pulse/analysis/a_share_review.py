@@ -238,6 +238,19 @@ class AShareReviewAnalyzer:
         ]
         market_quotes = [quote_map[item] for item in market_symbols if item in quote_map]
         market_change = _median([item.change_pct for item in market_quotes])
+        market_volume = _median([item.volume_ratio for item in market_quotes])
+        market_volume_sample_count = sum(item.volume_ratio is not None for item in market_quotes)
+        market_etf_rows = [
+            {
+                **item.to_dict(),
+                "volume_state": classify_volume(
+                    item.volume_ratio,
+                    shrink_below=shrink_below,
+                    expand_above=expand_above,
+                ),
+            }
+            for item in market_quotes
+        ]
 
         sector_rows: list[dict[str, Any]] = []
         sector_result_map: dict[str, dict[str, Any]] = {}
@@ -306,6 +319,10 @@ class AShareReviewAnalyzer:
                 "etf_change_pct_median": etf_change_median,
                 "advancer_ratio": advancer_ratio,
                 "volume_ratio_median": volume_median,
+                "volume_sample_count": sum(
+                    item.volume_ratio is not None for item in reference_quotes
+                ),
+                "volume_reference": "板块成分中位" if member_quotes else "板块ETF代理中位",
                 "volume_state": classify_volume(
                     volume_median,
                     shrink_below=shrink_below,
@@ -601,7 +618,10 @@ class AShareReviewAnalyzer:
             "sop_version": str(self.config.settings.get("sop_version", "unversioned")),
             "generated_at": generated_at.isoformat(),
             "methodology": {
-                "volume": "使用腾讯行情量比字段；阈值由 settings.yaml 配置。",
+                "volume": (
+                    f"使用腾讯行情量比字段；低于{shrink_below:.2f}x为缩量，"
+                    f"高于{expand_above:.2f}x为放量，其余为正常。"
+                ),
                 "patterns": (
                     "完整价格数字须严格匹配，且须不低于此前至少15个交易日最高价；"
                     "形态标签不代表技术分析结论。"
@@ -615,7 +635,16 @@ class AShareReviewAnalyzer:
                     market_data_as_of.date() != generated_at.date() if market_data_as_of else None
                 ),
                 "change_pct_median": market_change,
-                "etfs": [item.to_dict() for item in market_quotes],
+                "volume_ratio_median": market_volume,
+                "volume_state": classify_volume(
+                    market_volume,
+                    shrink_below=shrink_below,
+                    expand_above=expand_above,
+                ),
+                "volume_sample_count": market_volume_sample_count,
+                "configured_etf_count": len(market_symbols),
+                "volume_reference": "配置宽基指数ETF量比中位数",
+                "etfs": market_etf_rows,
             },
             "portfolio_summary": portfolio_summary,
             "tag_catalog": tag_catalog_payload(self.config, active_tag_ids),

@@ -9,6 +9,8 @@ from typing import Any
 import markdown
 from markupsafe import escape
 
+from ashare_pulse.reports import SENTIMENT_HISTORY_MARKER
+
 REPORT_SLOTS: tuple[dict[str, Any], ...] = (
     {
         "key": "morning",
@@ -27,10 +29,15 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "time": "14:00",
         "title": "盘中粗复盘",
         "eyebrow": "INTRADAY",
-        "expected_action": "扫描持仓动作，比较板块与关联标的响应",
+        "expected_action": "先汇总大盘/指数/板块量能与情绪，再扫描持仓动作和关联响应",
         "expected_scope": "全部持仓、同板块个股、标签标的、主题 ETF 与六类宽基基准",
         "data_cutoff": "截至 14:00 的分钟线；日 K 只到前一完整交易日",
-        "expected_checks": ("涨跌与量能", "数字高点", "拉升 / 反转 / 领先", "前日均线情绪"),
+        "expected_checks": (
+            "量比与缩放量",
+            "0–100情绪 / 30日曲线",
+            "数字高点",
+            "拉升 / 反转 / 领先",
+        ),
     },
     {
         "key": "close",
@@ -38,10 +45,15 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "time": "16:30",
         "title": "收盘复盘",
         "eyebrow": "CLOSE",
-        "expected_action": "按收盘数据重算全链路，并形成可归档结论",
+        "expected_action": "按收盘数据重算量能、情绪与事件全链路，并形成可归档结论",
         "expected_scope": "盘中全范围 + 当日完整日 K；周五追加 5 / 20 日级别复盘",
         "data_cutoff": "当日收盘快照、完整分钟线与完整日 K",
-        "expected_checks": ("涨停动作链", "标签与板块情绪", "日 K 相似", "周五周度复盘"),
+        "expected_checks": (
+            "收盘量能",
+            "0–100情绪 / 30日曲线",
+            "涨停动作链",
+            "日 K 相似 / 周五周度",
+        ),
     },
     {
         "key": "taxonomy_audit",
@@ -73,10 +85,16 @@ def _safe_json(path: Path) -> dict[str, Any]:
 def _render_markdown(source: str) -> str:
     # Reports are generated locally, but escaping first keeps future imported notes from
     # injecting scripts while retaining normal Markdown tables and fenced code blocks.
-    return markdown.markdown(
-        str(escape(source)),
+    chart_token = "ASHARE_PULSE_SENTIMENT_HISTORY_CHART_SLOT"
+    escaped_source = str(escape(source)).replace(str(escape(SENTIMENT_HISTORY_MARKER)), chart_token)
+    rendered = markdown.markdown(
+        escaped_source,
         extensions=["tables", "fenced_code", "sane_lists"],
         output_format="html5",
+    )
+    return rendered.replace(
+        f"<p>{chart_token}</p>",
+        '<div class="sentiment-history-slot" data-sentiment-history-slot></div>',
     )
 
 
@@ -161,6 +179,7 @@ class ReviewArchive:
         sentiment_market = (
             sentiment.get("market", {}).get("aggregate", {}) if isinstance(sentiment, dict) else {}
         )
+        sentiment_history = sentiment.get("history", {}) if isinstance(sentiment, dict) else {}
         markdown_source = ""
         if include_body and markdown_path.exists():
             try:
@@ -193,14 +212,24 @@ class ReviewArchive:
             "audit_status": audit_summary.get("status"),
             "generated_at": generated_at or (job_status or {}).get("started_at"),
             "market_change_pct": _number(market.get("change_pct_median")),
-            "sentiment_score": _number(sentiment_market.get("score")),
-            "sentiment_label": sentiment_market.get("label"),
+            "sentiment_score": _number(
+                sentiment_market.get("emotion_score", sentiment_market.get("score"))
+            ),
+            "sentiment_label": sentiment_market.get("emotion_label")
+            or sentiment_market.get("label"),
             "holding_count": len(holdings) if isinstance(holdings, list) else 0,
             "benchmark_count": len(benchmarks) if isinstance(benchmarks, list) else 0,
             "markdown_path": str(markdown_path) if markdown_path.exists() else None,
             "json_path": str(json_path) if json_path.exists() else None,
             "markdown_source": markdown_source if include_body else None,
             "markdown_html": _render_markdown(markdown_source) if markdown_source else None,
+            "sentiment_history": (
+                sentiment_history
+                if include_body
+                and isinstance(sentiment_history, dict)
+                and sentiment_history.get("session_count")
+                else None
+            ),
             "payload": payload if include_body else None,
         }
 

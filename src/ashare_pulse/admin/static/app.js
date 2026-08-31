@@ -697,19 +697,196 @@
     refreshGraph();
   }
 
-  document.querySelectorAll("[data-report-filter]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const key = button.dataset.reportFilter;
-      document.querySelectorAll("[data-report-filter]").forEach((item) => item.classList.toggle("is-active", item === button));
-      document.querySelectorAll("[data-report-node]").forEach((node) => {
-        node.hidden = key !== "all" && node.dataset.reportNode !== key;
+  const chartPalette = ["#f6b94c", "#74c9c2", "#e88c67", "#a8c66c", "#c9a3df", "#d9c99f", "#7fa7d8", "#e5a7ad"];
+  const chartSvgElement = (tag, attributes = {}) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, String(value)));
+    return element;
+  };
+  const appendChartText = (parent, tag, value, className) => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = value;
+    parent.append(element);
+    return element;
+  };
+
+  document.querySelectorAll("[data-sentiment-history-slot]").forEach((slot) => {
+    const reportNode = slot.closest("[data-report-node]");
+    const dataNode = reportNode?.querySelector("[data-sentiment-history-data]");
+    if (!dataNode) return;
+    let history;
+    try {
+      history = JSON.parse(dataNode.textContent);
+    } catch (_) {
+      return;
+    }
+    const dates = history.dates || [];
+    const groups = (history.groups || []).filter((group) => (group.series || []).length);
+    if (!dates.length || !groups.length) return;
+
+    const deck = document.createElement("div");
+    deck.className = "sentiment-chart-deck";
+    groups.forEach((group, groupIndex) => {
+      const panel = document.createElement("section");
+      panel.className = "sentiment-chart-panel";
+      const header = document.createElement("header");
+      const heading = document.createElement("div");
+      appendChartText(heading, "span", `SENTIMENT CURVE / ${String(groupIndex + 1).padStart(2, "0")}`);
+      appendChartText(heading, "h4", group.title || "情绪分曲线");
+      header.append(heading);
+      appendChartText(header, "small", `${dates.length} 个交易日 · 0—100`);
+      panel.append(header);
+
+      const legend = document.createElement("div");
+      legend.className = "sentiment-chart-legend";
+      const svg = chartSvgElement("svg", {
+        viewBox: "0 0 960 310",
+        role: "img",
+        "aria-label": `${group.title || "情绪"}过去${dates.length}个交易日0到100分曲线`,
       });
+      const title = chartSvgElement("title");
+      title.textContent = `${group.title || "情绪"}过去${dates.length}个交易日情绪分`;
+      svg.append(title);
+      const left = 48;
+      const right = 22;
+      const top = 18;
+      const bottom = 38;
+      const plotWidth = 960 - left - right;
+      const plotHeight = 310 - top - bottom;
+      const xFor = (index) => left + (dates.length === 1 ? plotWidth / 2 : (index / (dates.length - 1)) * plotWidth);
+      const yFor = (score) => top + ((100 - Math.max(0, Math.min(100, Number(score)))) / 100) * plotHeight;
+
+      [100, 75, 50, 25, 0].forEach((value) => {
+        const y = yFor(value);
+        svg.append(chartSvgElement("line", {
+          x1: left,
+          x2: left + plotWidth,
+          y1: y,
+          y2: y,
+          class: value === 50 ? "sentiment-grid is-neutral" : "sentiment-grid",
+        }));
+        const label = chartSvgElement("text", { x: left - 10, y: y + 4, class: "sentiment-axis-label", "text-anchor": "end" });
+        label.textContent = String(value);
+        svg.append(label);
+      });
+      const labelIndexes = [...new Set([0, Math.floor((dates.length - 1) / 2), dates.length - 1])];
+      labelIndexes.forEach((index) => {
+        const label = chartSvgElement("text", {
+          x: xFor(index),
+          y: 298,
+          class: "sentiment-axis-label is-date",
+          "text-anchor": index === 0 ? "start" : (index === dates.length - 1 ? "end" : "middle"),
+        });
+        label.textContent = String(dates[index]).slice(5);
+        svg.append(label);
+      });
+
+      (group.series || []).forEach((series, seriesIndex) => {
+        const color = chartPalette[seriesIndex % chartPalette.length];
+        const points = new Map((series.points || []).map((point) => [point.date, point]));
+        const lineGroup = chartSvgElement("g", { class: "sentiment-series" });
+        let pathData = "";
+        let drawing = false;
+        let latestPoint = null;
+        dates.forEach((sessionDate, index) => {
+          const point = points.get(sessionDate);
+          if (!point || point.score === null || point.score === undefined) {
+            drawing = false;
+            return;
+          }
+          const x = xFor(index);
+          const y = yFor(point.score);
+          pathData += `${drawing ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)} `;
+          drawing = true;
+          latestPoint = { ...point, x, y };
+          const hit = chartSvgElement("circle", { cx: x, cy: y, r: 7, class: "sentiment-point-hit" });
+          const pointTitle = chartSvgElement("title");
+          const sample = point.configured_member_count
+            ? ` · 样本${point.available_member_count}/${point.configured_member_count}`
+            : "";
+          pointTitle.textContent = `${series.name} · ${sessionDate} · ${Number(point.score).toFixed(1)}分${sample}`;
+          hit.append(pointTitle);
+          lineGroup.append(hit);
+        });
+        if (pathData) {
+          lineGroup.prepend(chartSvgElement("path", {
+            d: pathData.trim(),
+            class: "sentiment-line",
+            stroke: color,
+          }));
+        }
+        if (latestPoint) {
+          lineGroup.append(chartSvgElement("circle", {
+            cx: latestPoint.x,
+            cy: latestPoint.y,
+            r: 3.5,
+            fill: color,
+            class: "sentiment-latest-point",
+          }));
+        }
+        svg.append(lineGroup);
+
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "sentiment-legend-item";
+        toggle.setAttribute("aria-pressed", "true");
+        const swatch = document.createElement("i");
+        swatch.style.background = color;
+        toggle.append(swatch);
+        appendChartText(toggle, "span", series.name || series.id);
+        appendChartText(
+          toggle,
+          "strong",
+          latestPoint ? Number(latestPoint.score).toFixed(1) : "—",
+        );
+        toggle.addEventListener("click", () => {
+          const visible = toggle.getAttribute("aria-pressed") === "true";
+          toggle.setAttribute("aria-pressed", String(!visible));
+          toggle.classList.toggle("is-muted", visible);
+          lineGroup.classList.toggle("is-muted", visible);
+        });
+        legend.append(toggle);
+      });
+      panel.append(legend, svg);
+      deck.append(panel);
+    });
+    slot.replaceChildren(deck);
+  });
+
+  const reportFilters = [...document.querySelectorAll("[data-report-filter]")];
+  const reportNodes = [...document.querySelectorAll("[data-report-node]")];
+  const reportTimeline = document.querySelector(".report-timeline");
+  const activateReportFilter = (button, { updateHash = true, behavior = "smooth" } = {}) => {
+    const key = button.dataset.reportFilter;
+    reportFilters.forEach((item) => {
+      const active = item === button;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-pressed", String(active));
+    });
+    reportNodes.forEach((node) => {
+      node.hidden = key !== "all" && node.dataset.reportNode !== key;
+    });
+    const target = key === "all"
+      ? reportTimeline
+      : reportNodes.find((node) => node.dataset.reportNode === key);
+    window.requestAnimationFrame(() => target?.scrollIntoView({ block: "start", behavior }));
+    if (updateHash) {
+      const url = new URL(window.location.href);
+      url.hash = key === "all" ? "" : key;
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  };
+  reportFilters.forEach((button) => {
+    button.addEventListener("click", () => {
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      activateReportFilter(button, { behavior: reducedMotion ? "auto" : "smooth" });
     });
   });
 
   if (window.location.hash) {
     const key = window.location.hash.slice(1);
     const filter = document.querySelector(`[data-report-filter="${CSS.escape(key)}"]`);
-    if (filter && !filter.disabled) filter.click();
+    if (filter && !filter.disabled) activateReportFilter(filter, { updateHash: false, behavior: "auto" });
   }
 })();

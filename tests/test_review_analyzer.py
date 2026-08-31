@@ -158,6 +158,10 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     assert payload["sop_version"] == "1.0.0"
     assert payload["market"]["data_as_of"].startswith("2026-08-28T14:00:00")
     assert payload["market"]["is_stale"] is False
+    assert payload["market"]["volume_ratio_median"] == 1.0
+    assert payload["market"]["volume_state"] == "正常"
+    assert payload["market"]["volume_sample_count"] == 1
+    assert payload["market"]["etfs"][0]["volume_state"] == "正常"
     assert payload["portfolio_summary"]["holding_count"] == 1
     assert payload["portfolio_summary"]["declining_count"] == 1
     holding = payload["holdings"][0]
@@ -168,6 +172,9 @@ def test_review_computes_alignment_volume_and_pattern_cluster(tmp_path: Path) ->
     assert holding["patterns"][0]["label"] == "对子顶"
     assert holding["patterns"][0]["recent_high"]["lookback_sessions"] == 15
     sector = payload["sectors"][0]
+    assert sector["volume_ratio_median"] == 1.3
+    assert sector["volume_sample_count"] == 3
+    assert sector["volume_reference"] == "板块成分中位"
     assert sector["pattern_symbol_count"] == 3
     assert sector["pattern_cluster"] is True
 
@@ -202,3 +209,6 @@ def test_intraday_sentiment_only_uses_previous_complete_daily_bar(tmp_path: Path
     assert daily_history.last_fetch_many_end_date == "20260827"
     assert payload["daily_sentiment"]["requested_cutoff"] == "2026-08-27"
     assert payload["daily_sentiment"]["as_of_date"] == "2026-08-27"
+    assert payload["daily_sentiment"]["market"]["aggregate"]["emotion_score"] == 100
+    assert payload["daily_sentiment"]["history"]["session_count"] == 30
+    assert payload["daily_sentiment"]["history"]["dates"][-1] == "2026-08-27"
