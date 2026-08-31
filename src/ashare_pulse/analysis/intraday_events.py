@@ -31,6 +31,73 @@ _COMPARABLE_EVENT_TYPES = {
 
 _CORE_ACTION_TYPES = {"daily_rise", "rapid_rise", "limit_up", "limit_break", "limit_reseal"}
 
+_TREND_REFERENCE_LABELS = {
+    "sector_etf": "主题/行业ETF",
+    "market_benchmark": "宽基指数代理",
+}
+
+
+def _trend_reference_type(relation_types: list[str]) -> str | None:
+    relation_type_set = set(relation_types)
+    # A symbol can be both a configured theme ETF and a broad benchmark. Prefer
+    # the more specific theme relationship so it is not rendered twice.
+    if relation_type_set & {"sector_etf", "manual_etf"}:
+        return "sector_etf"
+    if "market_benchmark" in relation_type_set:
+        return "market_benchmark"
+    return None
+
+
+def _trend_lead_result(
+    *,
+    holding_symbol: str,
+    holding_name: str,
+    related_symbol: str,
+    related_name: str,
+    similar_curve: bool,
+    matched_event: dict[str, Any] | None,
+    lag_minutes: float | None,
+) -> dict[str, Any]:
+    if not similar_curve:
+        return {
+            "lead_order": "undetermined",
+            "leader_symbol": None,
+            "leader_name": None,
+            "lead_minutes": None,
+            "lead_basis": "trend_not_similar",
+        }
+    if matched_event is None or lag_minutes is None:
+        return {
+            "lead_order": "undetermined",
+            "leader_symbol": None,
+            "leader_name": None,
+            "lead_minutes": None,
+            "lead_basis": "no_comparable_event",
+        }
+    if lag_minutes < 0:
+        return {
+            "lead_order": "related_leads",
+            "leader_symbol": related_symbol,
+            "leader_name": related_name,
+            "lead_minutes": abs(lag_minutes),
+            "lead_basis": "comparable_event",
+        }
+    if lag_minutes > 0:
+        return {
+            "lead_order": "holding_leads",
+            "leader_symbol": holding_symbol,
+            "leader_name": holding_name,
+            "lead_minutes": abs(lag_minutes),
+            "lead_basis": "comparable_event",
+        }
+    return {
+        "lead_order": "synchronous",
+        "leader_symbol": None,
+        "leader_name": None,
+        "lead_minutes": 0.0,
+        "lead_basis": "comparable_event",
+    }
+
 
 def _minutes_between(later: pd.Timestamp | datetime, earlier: pd.Timestamp | datetime) -> float:
     return (pd.Timestamp(later) - pd.Timestamp(earlier)).total_seconds() / 60
@@ -395,10 +462,12 @@ def analyze_intraday_relationships(
         for event in holding_events:
             event_time = datetime.fromisoformat(event["timestamp"])
             responses: list[dict[str, Any]] = []
+            trend_comparisons: list[dict[str, Any]] = []
+            holding_name = quote_map.get(symbol).name if symbol in quote_map else symbol
             timed_candidates = [
                 {
                     "symbol": symbol,
-                    "name": quote_map.get(symbol).name if symbol in quote_map else symbol,
+                    "name": holding_name,
                     "timestamp": event["timestamp"],
                     "event_type": event["event_type"],
                     "event_label": event["label"],
@@ -410,8 +479,34 @@ def analyze_intraday_relationships(
             )
             for relationship in relationships:
                 related_symbol = relationship["symbol"]
+                relation_types = relationship.get("relation_types", [])
+                reference_type = _trend_reference_type(relation_types)
+                related_name = relationship.get("name") or related_symbol
                 related_curve = curves.get(related_symbol)
                 if related_curve is None:
+                    if reference_type is not None:
+                        trend_comparisons.append(
+                            {
+                                "reference_type": reference_type,
+                                "reference_label": _TREND_REFERENCE_LABELS[reference_type],
+                                "symbol": related_symbol,
+                                "name": related_name,
+                                "relation_types": relation_types,
+                                "tag_ids": relationship.get("tag_ids", []),
+                                "sources": relationship.get("sources", []),
+                                "correlation": None,
+                                "trend_state": "unavailable",
+                                "trend_similar": None,
+                                "matching_event": None,
+                                "matching_kind": None,
+                                "lag_minutes": None,
+                                "lead_order": "undetermined",
+                                "leader_symbol": None,
+                                "leader_name": None,
+                                "lead_minutes": None,
+                                "lead_basis": "minute_curve_unavailable",
+                            }
+                        )
                     continue
                 correlation = curve_similarity(
                     curves[symbol],
@@ -441,29 +536,67 @@ def analyze_intraday_relationships(
                     default=None,
                 )
                 similar_curve = correlation is not None and correlation >= minimum_correlation
-                if matched is None and not similar_curve:
-                    continue
                 lag_minutes = (
                     _minutes_between(datetime.fromisoformat(matched["timestamp"]), event_time)
                     if matched
                     else None
                 )
+                matching_kind = (
+                    "exact"
+                    if matched and matched["event_type"] == event["event_type"]
+                    else "similar"
+                    if matched
+                    else None
+                )
+                if reference_type is not None:
+                    trend_state = (
+                        "insufficient_data"
+                        if correlation is None
+                        else "similar"
+                        if similar_curve
+                        else "not_similar"
+                    )
+                    lead_result = _trend_lead_result(
+                        holding_symbol=symbol,
+                        holding_name=holding_name,
+                        related_symbol=related_symbol,
+                        related_name=related_name,
+                        similar_curve=similar_curve,
+                        matched_event=matched,
+                        lag_minutes=lag_minutes,
+                    )
+                    if correlation is None:
+                        lead_result["lead_basis"] = "insufficient_aligned_points"
+                    trend_comparisons.append(
+                        {
+                            "reference_type": reference_type,
+                            "reference_label": _TREND_REFERENCE_LABELS[reference_type],
+                            "symbol": related_symbol,
+                            "name": related_name,
+                            "relation_types": relation_types,
+                            "tag_ids": relationship.get("tag_ids", []),
+                            "sources": relationship.get("sources", []),
+                            "correlation": correlation,
+                            "trend_state": trend_state,
+                            "trend_similar": (similar_curve if correlation is not None else None),
+                            "matching_event": matched,
+                            "matching_kind": matching_kind,
+                            "lag_minutes": lag_minutes,
+                            **lead_result,
+                        }
+                    )
+                if matched is None and not similar_curve:
+                    continue
                 response = {
                     "symbol": related_symbol,
-                    "name": relationship.get("name") or related_symbol,
-                    "relation_types": relationship.get("relation_types", []),
+                    "name": related_name,
+                    "relation_types": relation_types,
                     "tag_ids": relationship.get("tag_ids", []),
                     "sources": relationship.get("sources", []),
                     "correlation": correlation,
                     "similar_curve": similar_curve,
                     "matching_event": matched,
-                    "matching_kind": (
-                        "exact"
-                        if matched and matched["event_type"] == event["event_type"]
-                        else "similar"
-                        if matched
-                        else None
-                    ),
+                    "matching_kind": matching_kind,
                     "lag_minutes": lag_minutes,
                 }
                 responses.append(response)
@@ -487,7 +620,7 @@ def analyze_intraday_relationships(
             holding_rows.append(
                 {
                     "symbol": symbol,
-                    "name": quote_map.get(symbol).name if symbol in quote_map else symbol,
+                    "name": holding_name,
                     "event": event,
                     "leader": leader,
                     "leaders": leaders,
@@ -499,6 +632,7 @@ def analyze_intraday_relationships(
                     ),
                     "similar_curve_count": sum(item["similar_curve"] for item in responses),
                     "responses": responses,
+                    "trend_comparisons": trend_comparisons,
                 }
             )
 
@@ -530,6 +664,10 @@ def analyze_intraday_relationships(
             "similarity": (
                 f"事件前后{similarity_window}分钟的一分钟收益相关系数不低于"
                 f"{minimum_correlation:g}，同类响应窗口前后{lead_lag_window}分钟"
+            ),
+            "etf_index_trend": (
+                "主题/行业ETF与宽基指数代理分别比较；同趋势复用分钟收益相关阈值，"
+                "仅同趋势且存在可比动作时判断个股、ETF或指数谁先达到阈值"
             ),
         },
         "curve_count": len(curves),

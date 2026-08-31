@@ -72,6 +72,7 @@ def _quote(
     high: float = 10.24,
     change_pct: float = 2.4,
     upper_limit: float | None = None,
+    asset_type: str = "stock",
 ) -> Quote:
     return Quote(
         symbol=symbol,
@@ -88,6 +89,7 @@ def _quote(
         turnover_rate=1,
         quoted_at=datetime(2026, 8, 28, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
         source="test",
+        asset_type=asset_type,
         upper_limit=upper_limit,
     )
 
@@ -245,6 +247,154 @@ def test_relationship_analysis_marks_same_minute_leaders_as_tied() -> None:
     )
     assert rapid["joint_leader"] is True
     assert {item["symbol"] for item in rapid["leaders"]} == {"sh600001", "sh600002"}
+
+
+def test_etf_and_market_trends_are_separate_and_report_explicit_lead_order() -> None:
+    curve = _curve(20)
+    curves = {
+        "sh600001": curve,
+        "sh510001": curve.copy(),
+        "sh510300": curve.copy(),
+        "sh600002": curve.copy(),
+    }
+    quotes = {
+        "sh600001": _quote("sh600001", "持仓", price=10.24, previous_close=10.10, change_pct=1.39),
+        "sh510001": _quote(
+            "sh510001",
+            "行业ETF",
+            price=10.24,
+            previous_close=10.02,
+            change_pct=2.20,
+            asset_type="etf",
+        ),
+        "sh510300": _quote(
+            "sh510300",
+            "沪深300ETF",
+            price=10.24,
+            previous_close=10.14,
+            change_pct=0.99,
+            asset_type="etf",
+        ),
+        "sh600002": _quote("sh600002", "同板块个股"),
+    }
+    catalog = {
+        "sh600001": [
+            {
+                "symbol": "sh510001",
+                "name": "行业ETF",
+                "relation_types": ["sector_etf"],
+                "sources": ["sector"],
+            },
+            {
+                "symbol": "sh510300",
+                "name": "沪深300ETF",
+                "relation_types": ["market_benchmark"],
+                "sources": ["system"],
+            },
+            {
+                "symbol": "sh600002",
+                "name": "同板块个股",
+                "relation_types": ["sector_peer"],
+                "sources": ["sector"],
+            },
+        ]
+    }
+
+    result = analyze_intraday_relationships(
+        holding_symbols=["sh600001"],
+        relationship_catalog=catalog,
+        curves=curves,
+        quote_map=quotes,
+        settings=SETTINGS,
+    )
+
+    daily_rise = next(
+        item for item in result["holding_events"] if item["event"]["event_type"] == "daily_rise"
+    )
+    comparisons = {item["symbol"]: item for item in daily_rise["trend_comparisons"]}
+    assert set(comparisons) == {"sh510001", "sh510300"}
+    assert comparisons["sh510001"]["reference_type"] == "sector_etf"
+    assert comparisons["sh510001"]["trend_similar"] is True
+    assert comparisons["sh510001"]["lead_order"] == "related_leads"
+    assert comparisons["sh510001"]["lead_minutes"] == 2
+    assert comparisons["sh510300"]["reference_type"] == "market_benchmark"
+    assert comparisons["sh510300"]["trend_similar"] is True
+    assert comparisons["sh510300"]["lead_order"] == "holding_leads"
+    assert comparisons["sh510300"]["lead_minutes"] == 1
+
+
+def test_etf_index_lead_is_undetermined_when_trend_is_not_similar() -> None:
+    settings = {
+        **SETTINGS,
+        "similarity": {**SETTINGS["similarity"], "minimum_correlation": 1.01},
+    }
+    curve = _curve(20)
+    result = analyze_intraday_relationships(
+        holding_symbols=["sh600001"],
+        relationship_catalog={
+            "sh600001": [
+                {
+                    "symbol": "sh510300",
+                    "name": "沪深300ETF",
+                    "relation_types": ["market_benchmark"],
+                    "sources": ["system"],
+                }
+            ]
+        },
+        curves={"sh600001": curve, "sh510300": curve.copy()},
+        quote_map={
+            "sh600001": _quote(
+                "sh600001", "持仓", price=10.24, previous_close=10.10, change_pct=1.39
+            ),
+            "sh510300": _quote(
+                "sh510300",
+                "沪深300ETF",
+                price=10.24,
+                previous_close=10.14,
+                change_pct=0.99,
+                asset_type="etf",
+            ),
+        },
+        settings=settings,
+    )
+
+    daily_rise = next(
+        item for item in result["holding_events"] if item["event"]["event_type"] == "daily_rise"
+    )
+    comparison = daily_rise["trend_comparisons"][0]
+    assert comparison["matching_event"] is not None
+    assert comparison["trend_state"] == "not_similar"
+    assert comparison["lead_order"] == "undetermined"
+    assert comparison["lead_basis"] == "trend_not_similar"
+
+
+def test_configured_etf_is_retained_when_minute_curve_is_unavailable() -> None:
+    result = analyze_intraday_relationships(
+        holding_symbols=["sh600001"],
+        relationship_catalog={
+            "sh600001": [
+                {
+                    "symbol": "sh510001",
+                    "name": "行业ETF",
+                    "relation_types": ["sector_etf"],
+                    "sources": ["sector"],
+                }
+            ]
+        },
+        curves={"sh600001": _curve(20)},
+        quote_map={"sh600001": _quote("sh600001", "持仓")},
+        settings=SETTINGS,
+    )
+
+    daily_rise = next(
+        item for item in result["holding_events"] if item["event"]["event_type"] == "daily_rise"
+    )
+    comparison = daily_rise["trend_comparisons"][0]
+    assert comparison["symbol"] == "sh510001"
+    assert comparison["trend_state"] == "unavailable"
+    assert comparison["trend_similar"] is None
+    assert comparison["lead_order"] == "undetermined"
+    assert comparison["lead_basis"] == "minute_curve_unavailable"
 
 
 def test_limit_response_prefers_exact_limit_event_over_nearer_rapid_rise() -> None:

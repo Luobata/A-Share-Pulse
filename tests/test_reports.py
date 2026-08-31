@@ -256,6 +256,81 @@ def test_a_share_report_renders_tags_actions_and_daily_lead_order() -> None:
     assert "tag_peer、tag:cpo" in report
 
 
+def test_a_share_report_renders_etf_and_index_trend_lead_order() -> None:
+    event = {
+        "event_type": "rapid_rise",
+        "label": "快速拉升",
+        "timestamp": "2026-08-28T10:07:00+08:00",
+        "move_pct": 1.8,
+        "volume_confirmed": True,
+    }
+    payload = {
+        "job": "close",
+        "generated_at": "2026-08-28T16:30:00+08:00",
+        "market": {"data_as_of": "2026-08-28T15:00:00+08:00", "etfs": []},
+        "portfolio_summary": {},
+        "holdings": [],
+        "intraday_analysis": {
+            "enabled": True,
+            "definitions": {
+                "daily_rise": "首次越过昨收",
+                "rapid_rise": "5分钟阈值",
+                "limit_actions": "涨停、炸板、回封状态链",
+                "reversal": "反向确认",
+                "similarity": "分钟收益相关",
+                "etf_index_trend": "ETF与指数分开比较",
+            },
+            "holding_actions": [],
+            "holding_events": [
+                {
+                    "name": "持仓一",
+                    "event": event,
+                    "leader": {
+                        "name": "持仓一",
+                        "event_label": "快速拉升",
+                    },
+                    "leaders": [
+                        {
+                            "name": "持仓一",
+                            "event_label": "快速拉升",
+                        }
+                    ],
+                    "responses": [],
+                    "trend_comparisons": [
+                        {
+                            "reference_type": "sector_etf",
+                            "name": "行业ETF",
+                            "correlation": 0.91,
+                            "trend_state": "similar",
+                            "lead_order": "related_leads",
+                            "lead_minutes": 2,
+                            "matching_event": {"label": "快速拉升"},
+                        },
+                        {
+                            "reference_type": "market_benchmark",
+                            "name": "沪深300ETF",
+                            "correlation": 0.86,
+                            "trend_state": "similar",
+                            "lead_order": "holding_leads",
+                            "lead_minutes": 1,
+                            "matching_event": {"label": "当日上涨"},
+                        },
+                    ],
+                }
+            ],
+        },
+        "sectors": [],
+        "errors": [],
+        "methodology": {"volume": "v", "patterns": "p", "alignment": "a"},
+    }
+
+    report = render_a_share_report(payload)
+
+    assert "### ETF 与宽基指数趋势联动" in report
+    assert "行业ETF：是(r=0.91)，ETF先2分钟，对照动作快速拉升" in report
+    assert "沪深300ETF：是(r=0.86)，个股先1分钟，对照动作当日上涨" in report
+
+
 def test_a_share_report_renders_daily_sentiment_breadth() -> None:
     window = {
         "valid_count": 2,

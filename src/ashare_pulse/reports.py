@@ -94,6 +94,63 @@ def _sentiment_group_rows(groups: list[dict[str, Any]], windows: list[int]) -> l
     return rows
 
 
+def _intraday_trend_cell(comparisons: list[dict[str, Any]], reference_type: str) -> str:
+    references = [item for item in comparisons if item.get("reference_type") == reference_type]
+    if not references:
+        return "未配置"
+
+    similar = [item for item in references if item.get("trend_state") == "similar"]
+    comparable = [item for item in references if item.get("correlation") is not None]
+    unavailable_count = len(references) - len(comparable)
+    if not similar:
+        if not comparable:
+            return f"数据不足（已配置{len(references)}只）"
+        best = max(comparable, key=lambda item: float(item["correlation"]))
+        unavailable_text = f"；{unavailable_count}只数据不足" if unavailable_count else ""
+        return (
+            f"否（可比{len(comparable)}/{len(references)}只，"
+            f"最高{best.get('name')} r={float(best['correlation']):.2f}{unavailable_text}）"
+        )
+
+    related_actor = "ETF" if reference_type == "sector_etf" else "指数代理"
+    details = []
+    for item in sorted(
+        similar,
+        key=lambda value: (
+            value.get("lead_order") == "undetermined",
+            -float(value.get("correlation") or 0),
+            value.get("name") or "",
+        ),
+    ):
+        lead_order = item.get("lead_order")
+        lead_minutes = float(item.get("lead_minutes") or 0)
+        if lead_order == "holding_leads":
+            lead_text = f"个股先{lead_minutes:g}分钟"
+        elif lead_order == "related_leads":
+            lead_text = f"{related_actor}先{lead_minutes:g}分钟"
+        elif lead_order == "synchronous":
+            lead_text = "同步"
+        else:
+            lead_text = "无法判先后（无可比动作）"
+        matching_event = item.get("matching_event") or {}
+        matching_text = (
+            f"，对照动作{matching_event.get('label')}"
+            if matching_event and lead_order != "undetermined"
+            else ""
+        )
+        details.append(
+            f"{item.get('name')}：是(r={float(item['correlation']):.2f})，"
+            f"{lead_text}{matching_text}"
+        )
+
+    not_similar_count = sum(item.get("trend_state") == "not_similar" for item in references)
+    if not_similar_count:
+        details.append(f"另{not_similar_count}只未达同趋势阈值")
+    if unavailable_count:
+        details.append(f"{unavailable_count}只数据不足")
+    return "；".join(details)
+
+
 def _markdown_table(headers: list[str], rows: list[list[object]]) -> list[str]:
     if not rows:
         return ["暂无数据。"]
@@ -382,9 +439,11 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                     f"- 涨停/炸板：{definitions.get('limit_actions')}。",
                     f"- 反转：{definitions.get('reversal')}。",
                     f"- 相似曲线：{definitions.get('similarity')}。",
-                    "",
                 ]
             )
+            if definitions.get("etf_index_trend"):
+                lines.append(f"- ETF/指数联动：{definitions.get('etf_index_trend')}。")
+            lines.append("")
         event_rows = []
         for item in intraday_analysis.get("holding_events", []):
             event = item.get("event", {})
@@ -454,6 +513,38 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
         if not event_rows:
             lines.append("")
             lines.append("当前配置阈值下，持仓未触发上涨、快速拉升、涨停或反转事件。")
+
+        lines.extend(["", "### ETF 与宽基指数趋势联动", ""])
+        lines.append(
+            "同趋势沿用上述事件窗口内的一分钟收益相关阈值；只有同趋势且双方存在可比动作，"
+            "才判断个股、ETF 或指数代理谁先达到各自阈值。"
+        )
+        lines.append("")
+        trend_rows = []
+        for item in intraday_analysis.get("holding_events", []):
+            event = item.get("event", {})
+            comparisons = item.get("trend_comparisons", [])
+            trend_rows.append(
+                [
+                    item.get("name"),
+                    event.get("label"),
+                    str(event.get("timestamp", ""))[11:16] or "—",
+                    _intraday_trend_cell(comparisons, "sector_etf"),
+                    _intraday_trend_cell(comparisons, "market_benchmark"),
+                ]
+            )
+        lines.extend(
+            _markdown_table(
+                [
+                    "持仓",
+                    "事件",
+                    "时间",
+                    "主题/行业 ETF（同趋势与先后）",
+                    "宽基指数代理（同趋势与先后）",
+                ],
+                trend_rows,
+            )
+        )
 
     daily_sentiment = payload.get("daily_sentiment", {})
     if daily_sentiment.get("enabled"):
