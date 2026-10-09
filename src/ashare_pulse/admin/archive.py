@@ -34,7 +34,7 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "data_cutoff": "截至 14:00 的分钟线；日 K 只到前一完整交易日",
         "expected_checks": (
             "量比与缩放量",
-            "0–100情绪 / 30日曲线",
+            "1–100连续情绪 / 30日曲线",
             "数字高点",
             "拉升 / 反转 / 领先",
         ),
@@ -50,7 +50,7 @@ REPORT_SLOTS: tuple[dict[str, Any], ...] = (
         "data_cutoff": "当日收盘快照、完整分钟线与完整日 K",
         "expected_checks": (
             "收盘量能",
-            "0–100情绪 / 30日曲线",
+            "1–100连续情绪 / 30日曲线",
             "涨停动作链",
             "日 K 相似 / 周五周度",
         ),
@@ -180,6 +180,7 @@ class ReviewArchive:
             sentiment.get("market", {}).get("aggregate", {}) if isinstance(sentiment, dict) else {}
         )
         sentiment_history = sentiment.get("history", {}) if isinstance(sentiment, dict) else {}
+        sentiment_model = sentiment.get("score_model") if isinstance(sentiment, dict) else None
         markdown_source = ""
         if include_body and markdown_path.exists():
             try:
@@ -217,6 +218,13 @@ class ReviewArchive:
             ),
             "sentiment_label": sentiment_market.get("emotion_label")
             or sentiment_market.get("label"),
+            "sentiment_scale_label": (
+                "1–100 连续分"
+                if sentiment_model == "ma_distance_volatility_v2"
+                else "旧版均线广度"
+                if sentiment_market
+                else None
+            ),
             "holding_count": len(holdings) if isinstance(holdings, list) else 0,
             "benchmark_count": len(benchmarks) if isinstance(benchmarks, list) else 0,
             "markdown_path": str(markdown_path) if markdown_path.exists() else None,
@@ -284,6 +292,7 @@ class ReviewArchive:
             "market_change_pct": representative.get("market_change_pct"),
             "sentiment_score": representative.get("sentiment_score"),
             "sentiment_label": representative.get("sentiment_label"),
+            "sentiment_scale_label": representative.get("sentiment_scale_label"),
             "holding_count": max((int(node["holding_count"]) for node in existing), default=0),
         }
 

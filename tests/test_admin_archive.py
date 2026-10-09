@@ -103,6 +103,7 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
     assert days[0]["market_change_pct"] == 1.25
     assert days[0]["sentiment_score"] == 62.5
     assert days[0]["sentiment_label"] == "偏强"
+    assert days[0]["sentiment_scale_label"] == "旧版均线广度"
 
     detail = archive.get_day("2026-08-28")
     assert detail is not None
@@ -123,6 +124,24 @@ def test_archive_groups_nodes_and_builds_safe_combined_report(tmp_path: Path) ->
     assert "16:30 · 收盘复盘" in combined
     assert "16:30 · 标签与图谱巡检" in combined
     assert "14:00 · 盘中粗复盘" not in combined
+
+
+def test_archive_continuous_score_null_stays_missing_and_identifies_model(tmp_path: Path) -> None:
+    _report(
+        tmp_path,
+        "2026-10-09",
+        "1400-intraday",
+        payload={
+            "daily_sentiment": {
+                "score_model": "ma_distance_volatility_v2",
+                "score_range": [1, 100],
+                "market": {"aggregate": {"emotion_score": None, "score": -100}},
+            }
+        },
+    )
+    day = ReviewArchive(tmp_path).get_day("2026-10-09")
+    assert day["sentiment_score"] is None
+    assert day["sentiment_scale_label"] == "1–100 连续分"
 
 
 def test_archive_rejects_invalid_or_missing_dates(tmp_path: Path) -> None:

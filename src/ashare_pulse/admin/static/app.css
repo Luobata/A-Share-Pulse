@@ -810,6 +810,7 @@ a {
 .markdown-body th, .markdown-body td { min-width: 92px; padding: 10px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .markdown-body th { font-weight: 500; }
 .sentiment-history-slot { margin: 22px 0 10px; }
+.sentiment-model-note { margin: 18px 32px 0; color: var(--paper-muted); font-size: 12px; line-height: 1.7; }
 .sentiment-chart-deck { display: grid; gap: 16px; font-family: var(--body); }
 .sentiment-chart-panel { overflow: hidden; border: 1px solid var(--line-strong); background: linear-gradient(145deg, rgba(116,201,194,.035), transparent 42%), #0b1417; }
 .sentiment-chart-panel > header { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 13px 17px; border-bottom: 1px solid var(--line); }

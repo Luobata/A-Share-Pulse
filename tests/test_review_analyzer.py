@@ -209,6 +209,7 @@ def test_intraday_sentiment_only_uses_previous_complete_daily_bar(tmp_path: Path
     assert daily_history.last_fetch_many_end_date == "20260827"
     assert payload["daily_sentiment"]["requested_cutoff"] == "2026-08-27"
     assert payload["daily_sentiment"]["as_of_date"] == "2026-08-27"
-    assert payload["daily_sentiment"]["market"]["aggregate"]["emotion_score"] == 100
+    assert 50 < payload["daily_sentiment"]["market"]["aggregate"]["emotion_score"] <= 100
+    assert payload["daily_sentiment"]["score_range"] == [1, 100]
     assert payload["daily_sentiment"]["history"]["session_count"] == 30
     assert payload["daily_sentiment"]["history"]["dates"][-1] == "2026-08-27"

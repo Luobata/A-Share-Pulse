@@ -52,6 +52,9 @@
               {% endif %}
             </div>
           </header>
+          {% if node.sentiment_scale_label == '旧版均线广度' %}
+            <p class="sentiment-model-note">本节点保留旧版均线广度分数；新生成的复盘使用 1–100 连续情绪分，两种口径请勿直接比较。</p>
+          {% endif %}
           {% if node.markdown_html %}
             <div class="markdown-body">{{ node.markdown_html | safe }}</div>
             {% if node.sentiment_history %}

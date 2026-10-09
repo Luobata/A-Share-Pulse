@@ -385,11 +385,13 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
         ],
         "daily_sentiment": {
             "enabled": True,
+            "score_model": "ma_distance_volatility_v2",
+            "score_range": [1, 100],
             "as_of_date": "2026-08-28",
             "requested_cutoff": "2026-08-28",
             "windows": [5, 10, 20, 30],
             "methodology": "收盘价相对均线",
-            "score_methodology": "0–100情绪分",
+            "score_methodology": "1–100连续情绪分",
             "market": {
                 "aggregate": {**group, "name": "大盘指数ETF代理"},
                 "assets": [
@@ -452,7 +454,7 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
     assert "### 当日量能" in report
     assert "| 大盘 | 宽基ETF综合 | 配置宽基指数ETF量比中位数 | 1.25x | 放量 | 1/1 |" in report
     assert "| 板块 | 游戏 | 板块成分中位 | 0.72x | 缩量 | 2/2 |" in report
-    assert "### 0–100 情绪评分" in report
+    assert "### 1–100 连续情绪评分" in report
     assert "| 指数 | 中证1000ETF | 4/4周期 | 上方/上穿 |" in report
     assert "### 过去30个交易日情绪分曲线" in report
     assert "<!-- ashare-pulse:sentiment-history-chart -->" in report
@@ -463,3 +465,13 @@ def test_a_share_report_renders_daily_sentiment_breadth() -> None:
     assert "| 100.0 / 强势 |" in report
     assert "### 行业/关注板块" in report
     assert "### 独立标签板块" in report
+
+    # A valid breadth reading must never fill in a missing continuous score.
+    for item in [payload["daily_sentiment"]["market"]["aggregate"], group]:
+        item.update(emotion_score=None, emotion_label="无数据", score=-100, scored_member_count=0)
+        for row in item["windows"].values():
+            row.update(emotion_score=None, net_breadth_pct=-100)
+    missing_report = render_a_share_report(payload)
+    assert "| 大盘 | 大盘指数ETF代理 | 0/2 | —（上1/下1/平0）" in missing_report
+    assert "| 无数据 |" in missing_report
+    assert "0.0 / 无数据" not in missing_report

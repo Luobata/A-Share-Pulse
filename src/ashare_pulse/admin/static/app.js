@@ -724,6 +724,10 @@
     const dates = history.dates || [];
     const groups = (history.groups || []).filter((group) => (group.series || []).length);
     if (!dates.length || !groups.length) return;
+    const [scoreMin, scoreMax] = history.score_range || [0, 100];
+    const neutralScore = history.score_neutral ?? 50;
+    const scaleLabel = history.score_model ? "连续分" : "旧版广度";
+    const validScore = (score) => Number.isFinite(score) && score >= scoreMin && score <= scoreMax;
 
     const deck = document.createElement("div");
     deck.className = "sentiment-chart-deck";
@@ -735,7 +739,7 @@
       appendChartText(heading, "span", `SENTIMENT CURVE / ${String(groupIndex + 1).padStart(2, "0")}`);
       appendChartText(heading, "h4", group.title || "情绪分曲线");
       header.append(heading);
-      appendChartText(header, "small", `${dates.length} 个交易日 · 0—100`);
+      appendChartText(header, "small", `${dates.length} 个交易日 · ${scoreMin}—${scoreMax} · ${scaleLabel}`);
       panel.append(header);
 
       const legend = document.createElement("div");
@@ -743,7 +747,7 @@
       const svg = chartSvgElement("svg", {
         viewBox: "0 0 960 310",
         role: "img",
-        "aria-label": `${group.title || "情绪"}过去${dates.length}个交易日0到100分曲线`,
+        "aria-label": `${group.title || "情绪"}过去${dates.length}个交易日${scoreMin}到${scoreMax}分曲线（${scaleLabel}）`,
       });
       const title = chartSvgElement("title");
       title.textContent = `${group.title || "情绪"}过去${dates.length}个交易日情绪分`;
@@ -755,16 +759,16 @@
       const plotWidth = 960 - left - right;
       const plotHeight = 310 - top - bottom;
       const xFor = (index) => left + (dates.length === 1 ? plotWidth / 2 : (index / (dates.length - 1)) * plotWidth);
-      const yFor = (score) => top + ((100 - Math.max(0, Math.min(100, Number(score)))) / 100) * plotHeight;
+      const yFor = (score) => top + ((scoreMax - Number(score)) / (scoreMax - scoreMin)) * plotHeight;
 
-      [100, 75, 50, 25, 0].forEach((value) => {
+      [scoreMax, 75, neutralScore, 25, scoreMin].forEach((value) => {
         const y = yFor(value);
         svg.append(chartSvgElement("line", {
           x1: left,
           x2: left + plotWidth,
           y1: y,
           y2: y,
-          class: value === 50 ? "sentiment-grid is-neutral" : "sentiment-grid",
+          class: value === neutralScore ? "sentiment-grid is-neutral" : "sentiment-grid",
         }));
         const label = chartSvgElement("text", { x: left - 10, y: y + 4, class: "sentiment-axis-label", "text-anchor": "end" });
         label.textContent = String(value);
@@ -791,7 +795,7 @@
         let latestPoint = null;
         dates.forEach((sessionDate, index) => {
           const point = points.get(sessionDate);
-          if (!point || point.score === null || point.score === undefined) {
+          if (!point || !validScore(point.score)) {
             drawing = false;
             return;
           }
@@ -803,7 +807,7 @@
           const hit = chartSvgElement("circle", { cx: x, cy: y, r: 7, class: "sentiment-point-hit" });
           const pointTitle = chartSvgElement("title");
           const sample = point.configured_member_count
-            ? ` · 样本${point.available_member_count}/${point.configured_member_count}`
+            ? ` · 可评分${point.scored_member_count ?? point.available_member_count}/${point.configured_member_count}`
             : "";
           pointTitle.textContent = `${series.name} · ${sessionDate} · ${Number(point.score).toFixed(1)}分${sample}`;
           hit.append(pointTitle);
@@ -835,10 +839,11 @@
         swatch.style.background = color;
         toggle.append(swatch);
         appendChartText(toggle, "span", series.name || series.id);
+        const currentScore = points.get(dates[dates.length - 1])?.score;
         appendChartText(
           toggle,
           "strong",
-          latestPoint ? Number(latestPoint.score).toFixed(1) : "—",
+          validScore(currentScore) ? Number(currentScore).toFixed(1) : "—",
         );
         toggle.addEventListener("click", () => {
           const visible = toggle.getAttribute("aria-pressed") === "true";

@@ -24,7 +24,7 @@
           {% endfor %}
         </div>
         <div class="archive-market {{ day.market_change_pct | number_class }}">{{ day.market_change_pct | pct }}</div>
-        <div class="archive-sentiment"><strong>{{ day.sentiment_label or '未计算' }}</strong><small>{{ day.sentiment_score if day.sentiment_score is not none else '—' }}</small></div>
+        <div class="archive-sentiment"><strong>{{ day.sentiment_label or '未计算' }}</strong><small>{{ '%.1f' | format(day.sentiment_score) if day.sentiment_score is not none else '—' }}{% if day.sentiment_scale_label %} · {{ day.sentiment_scale_label }}{% endif %}</small></div>
         <div class="archive-state">
           <i class="progress-bar"><b style="width: {{ day.completion_pct }}%"></b></i>
           <span>{{ day.accounted_count }}/{{ report_slot_count }} 已处理 · {{ day.skipped_count }} 跳过 · {{ day.warning_count }} 提示</span>

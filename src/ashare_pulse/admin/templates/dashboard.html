@@ -106,7 +106,7 @@
               {% for node in day.nodes %}<i class="{{ node.status }}" title="{{ node.time }} {{ node.title }}"></i>{% endfor %}
             </div>
             <strong class="{{ day.market_change_pct | number_class }}">{{ day.market_change_pct | pct }}</strong>
-            <em>{{ day.sentiment_label or '—' }}</em>
+            <em title="{{ day.sentiment_scale_label or '' }}">{{ day.sentiment_label or '—' }}{% if day.sentiment_scale_label == '旧版均线广度' %} · 旧版{% endif %}</em>
             <b>↗</b>
           </a>
         {% else %}

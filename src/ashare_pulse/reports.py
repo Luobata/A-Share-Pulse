@@ -68,14 +68,20 @@ def _sentiment_asset_cell(asset: dict[str, Any], window: int) -> str:
         return "—"
     position = {"above": "上方", "below": "下方", "equal": "持平"}.get(row.get("position"), "—")
     if row.get("crossed_above"):
-        return f"{position}/上穿"
-    if row.get("crossed_below"):
-        return f"{position}/下破"
+        position += "/上穿"
+    elif row.get("crossed_below"):
+        position += "/下破"
+    if row.get("distance_pct") is not None:
+        score = row.get("emotion_score")
+        score_text = f"{float(score):.1f}分" if score is not None else "无评分基线"
+        position += f"（偏离{_fmt_pct(row['distance_pct'])}；{score_text}）"
     return position
 
 
 def _emotion_score(item: dict[str, Any]) -> float | None:
     value = item.get("emotion_score")
+    if "emotion_score" in item and value is None:
+        return None
     if value is not None:
         try:
             return float(value)
@@ -105,7 +111,7 @@ def _emotion_group_window_cell(group: dict[str, Any], window: int) -> str:
     if not row.get("valid_count"):
         return "—"
     score = row.get("emotion_score")
-    if score is None and row.get("net_breadth_pct") is not None:
+    if "emotion_score" not in row and row.get("net_breadth_pct") is not None:
         score = (float(row["net_breadth_pct"]) + 100) / 2
     score_text = f"{float(score):.1f}" if score is not None else "—"
     return (
@@ -123,6 +129,10 @@ def _sentiment_group_rows(groups: list[dict[str, Any]], windows: list[int]) -> l
                 group.get("name"),
                 (
                     f"{group.get('available_member_count', 0)}/"
+                    f"{group.get('configured_member_count', 0)}"
+                ),
+                (
+                    f"{group.get('scored_member_count', group.get('available_member_count', 0))}/"
                     f"{group.get('configured_member_count', 0)}"
                 ),
                 *[_sentiment_window_cell(group, window) for window in windows],
@@ -213,14 +223,14 @@ def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
     emotion_rows: list[list[object]] = []
     aggregate = daily_sentiment.get("market", {}).get("aggregate")
     if aggregate:
+        scored_count = aggregate.get(
+            "scored_member_count", aggregate.get("available_member_count", 0)
+        )
         emotion_rows.append(
             [
                 "大盘",
                 aggregate.get("name"),
-                (
-                    f"{aggregate.get('available_member_count', 0)}/"
-                    f"{aggregate.get('configured_member_count', 0)}"
-                ),
+                f"{scored_count}/{aggregate.get('configured_member_count', 0)}",
                 *[_emotion_group_window_cell(aggregate, window) for window in windows],
                 (
                     f"{_emotion_score(aggregate):.1f} / {_emotion_label(aggregate)}"
@@ -233,7 +243,10 @@ def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
         [
             "指数",
             item.get("name") or item.get("symbol"),
-            f"{item.get('valid_window_count', 0)}/{len(windows)}周期",
+            (
+                f"{item.get('valid_score_window_count', item.get('valid_window_count', 0))}/"
+                f"{len(windows)}周期"
+            ),
             *[_sentiment_asset_cell(item, window) for window in windows],
             (
                 f"{_emotion_score(item):.1f} / {_emotion_label(item)}"
@@ -247,7 +260,10 @@ def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
         [
             "板块",
             item.get("name"),
-            f"{item.get('available_member_count', 0)}/{item.get('configured_member_count', 0)}",
+            (
+                f"{item.get('scored_member_count', item.get('available_member_count', 0))}/"
+                f"{item.get('configured_member_count', 0)}"
+            ),
             *[_emotion_group_window_cell(item, window) for window in windows],
             (
                 f"{_emotion_score(item):.1f} / {_emotion_label(item)}"
@@ -257,9 +273,15 @@ def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
         ]
         for item in daily_sentiment.get("industry_groups", [])
     )
+    score_range = daily_sentiment.get("score_range", [0, 100])
+    score_title = (
+        f"{score_range[0]}–{score_range[1]} 连续情绪评分"
+        if daily_sentiment.get("score_model")
+        else "0–100 情绪评分（旧版均线广度）"
+    )
     lines.extend(
         [
-            "### 0–100 情绪评分",
+            f"### {score_title}",
             "",
             cutoff_text + "。",
             "",
@@ -269,7 +291,7 @@ def _daily_review_lines(payload: dict[str, Any]) -> list[str]:
     )
     lines.extend(
         _markdown_table(
-            ["范围", "名称", "有效样本", *(f"MA{window}" for window in windows), "情绪分"],
+            ["范围", "名称", "可评分样本", *(f"MA{window}" for window in windows), "情绪分"],
             emotion_rows,
         )
     )
@@ -768,7 +790,13 @@ def render_a_share_report(payload: dict[str, Any]) -> str:
                 "",
             ]
         )
-        headers = ["范围", "有效/配置", *(f"MA{window}" for window in windows), "情绪分"]
+        headers = [
+            "范围",
+            "广度有效/配置",
+            "情绪可评分/配置",
+            *(f"MA{window}" for window in windows),
+            "情绪分",
+        ]
         market = daily_sentiment.get("market", {})
         aggregate = market.get("aggregate")
         lines.extend(

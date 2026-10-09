@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import atan, isfinite, pi, sqrt
 from statistics import mean
 from typing import Any
 
@@ -9,6 +10,30 @@ import pandas as pd
 from ashare_pulse.config import AppConfig
 from ashare_pulse.models import Quote
 from ashare_pulse.providers.tencent import normalize_cn_symbol
+
+SCORE_MODEL = "ma_distance_volatility_v2"
+DEFAULT_VOLATILITY_WINDOW = 20
+DEFAULT_VOLATILITY_FLOOR_PCT = 0.5
+
+
+def continuous_emotion_score(normalized_distance: float) -> float:
+    """Monotonic 1..100 mapping with a neutral value of exactly 50."""
+    if not isfinite(normalized_distance):
+        raise ValueError("标准化均线偏离必须为有限数值")
+    unit = 2 / pi * atan(normalized_distance)
+    return round(50 + (50 if normalized_distance >= 0 else 49) * unit, 4)
+
+
+def _validate_score_settings(volatility_window: int, volatility_floor_pct: float) -> None:
+    if volatility_window < 2:
+        raise ValueError("情绪波动窗口必须至少为2个交易日")
+    if not isfinite(volatility_floor_pct) or volatility_floor_pct <= 0:
+        raise ValueError("情绪波动率下限必须为正的有限百分比")
+
+
+def _rolling_volatility(data: pd.DataFrame, window: int) -> pd.Series:
+    # The observation-day move does not change its own normalization baseline.
+    return data["收盘"].pct_change(fill_method=None).shift(1).rolling(window).std(ddof=0)
 
 
 def _round_without_negative_zero(value: float, digits: int = 4) -> float:
@@ -26,7 +51,10 @@ def _prepare_close_data(
     data = frame[["日期", "收盘"]].copy()
     data["日期"] = pd.to_datetime(data["日期"], errors="coerce")
     data["收盘"] = pd.to_numeric(data["收盘"], errors="coerce")
-    data = data.dropna().sort_values("日期").drop_duplicates(subset=["日期"], keep="last")
+    # Keep missing/invalid price rows so rolling windows cannot bridge an unknown bar.
+    data["收盘"] = data["收盘"].where(data["收盘"].map(lambda x: isfinite(x) and x > 0))
+    data = data.dropna(subset=["日期"]).sort_values("日期")
+    data = data.drop_duplicates(subset=["日期"], keep="last")
     data = data[data["日期"].dt.date <= as_of_date].reset_index(drop=True)
     if data.empty:
         return data, "指定日期前无日线"
@@ -41,9 +69,25 @@ def _metric_at_index(
     name: str,
     windows: list[int],
     rolling_means: dict[int, pd.Series],
+    rolling_volatility: pd.Series,
+    volatility_window: int,
+    volatility_floor_pct: float,
 ) -> dict[str, Any]:
     closes = data["收盘"].astype(float)
     latest_close = float(closes.iloc[index])
+    session_date = data.iloc[index]["日期"].date().isoformat()
+    if not isfinite(latest_close) or latest_close <= 0:
+        return {
+            "symbol": symbol,
+            "name": name,
+            "session_date": session_date,
+            "error": "当日收盘缺失、非正或非有限值",
+        }
+    raw_volatility = float(rolling_volatility.iloc[index])
+    volatility = raw_volatility if isfinite(raw_volatility) and raw_volatility >= 0 else None
+    effective_volatility = (
+        max(volatility, volatility_floor_pct / 100) if volatility is not None else None
+    )
     window_rows: dict[str, dict[str, Any]] = {}
     for window in windows:
         rolling = rolling_means[window]
@@ -76,14 +120,41 @@ def _metric_at_index(
             "crossed_above": crossed_above,
             "crossed_below": crossed_below,
         }
+        distance = latest_close / current_ma_value - 1 if position != "equal" else 0.0
+        scale = effective_volatility * sqrt(window) if effective_volatility is not None else None
+        normalized_distance = distance / scale if scale is not None else None
+        window_rows[str(window)].update(
+            {
+                "distance_pct": _round_without_negative_zero(distance * 100, 6),
+                "normalization_scale_pct": round(scale * 100, 6) if scale is not None else None,
+                "normalized_distance": (
+                    _round_without_negative_zero(normalized_distance, 6)
+                    if normalized_distance is not None
+                    else None
+                ),
+                "emotion_score": (
+                    continuous_emotion_score(normalized_distance)
+                    if normalized_distance is not None
+                    else None
+                ),
+            }
+        )
 
     return {
         "symbol": symbol,
         "name": name,
-        "session_date": data.iloc[index]["日期"].date().isoformat(),
+        "session_date": session_date,
         "close": latest_close,
         "sessions": index + 1,
         "windows": window_rows,
+        "score_model": SCORE_MODEL,
+        "volatility_window": volatility_window,
+        "volatility_pct": round(volatility * 100, 6) if volatility is not None else None,
+        "effective_volatility_pct": (
+            round(effective_volatility * 100, 6) if effective_volatility is not None else None
+        ),
+        "volatility_floor_pct": volatility_floor_pct,
+        "volatility_as_of": data.iloc[index - 1]["日期"].date().isoformat() if index else None,
     }
 
 
@@ -94,7 +165,10 @@ def calculate_close_ma_metric(
     name: str,
     as_of_date: date,
     windows: list[int],
+    volatility_window: int = DEFAULT_VOLATILITY_WINDOW,
+    volatility_floor_pct: float = DEFAULT_VOLATILITY_FLOOR_PCT,
 ) -> dict[str, Any]:
+    _validate_score_settings(volatility_window, volatility_floor_pct)
     data, error = _prepare_close_data(frame, as_of_date=as_of_date)
     if error:
         return {"symbol": symbol, "name": name, "error": error}
@@ -107,6 +181,9 @@ def calculate_close_ma_metric(
         name=name,
         windows=windows,
         rolling_means=rolling_means,
+        rolling_volatility=_rolling_volatility(data, volatility_window),
+        volatility_window=volatility_window,
+        volatility_floor_pct=volatility_floor_pct,
     )
 
 
@@ -118,14 +195,18 @@ def calculate_close_ma_history(
     as_of_date: date,
     session_dates: list[str],
     windows: list[int],
+    volatility_window: int = DEFAULT_VOLATILITY_WINDOW,
+    volatility_floor_pct: float = DEFAULT_VOLATILITY_FLOOR_PCT,
 ) -> dict[str, dict[str, Any]]:
     """Calculate exact-session metrics in one pass for a short review history."""
+    _validate_score_settings(volatility_window, volatility_floor_pct)
     data, error = _prepare_close_data(frame, as_of_date=as_of_date)
     if error:
         return {}
     requested = set(session_dates)
     closes = data["收盘"].astype(float)
     rolling_means = {window: closes.rolling(window).mean() for window in windows}
+    rolling_volatility = _rolling_volatility(data, volatility_window)
     result: dict[str, dict[str, Any]] = {}
     for index, timestamp in enumerate(data["日期"]):
         session_date = timestamp.date().isoformat()
@@ -138,6 +219,9 @@ def calculate_close_ma_history(
             name=name,
             windows=windows,
             rolling_means=rolling_means,
+            rolling_volatility=rolling_volatility,
+            volatility_window=volatility_window,
+            volatility_floor_pct=volatility_floor_pct,
         )
     return result
 
@@ -201,18 +285,27 @@ def _with_asset_emotion_score(
     if metric.get("error"):
         return {**metric, "emotion_score": None, "emotion_label": "无数据"}
     position_scores = {"above": 100.0, "equal": 50.0, "below": 0.0}
-    scores = [
+    breadth_scores = [
         position_scores[row["position"]]
         for window in windows
         if (row := metric.get("windows", {}).get(str(window), {})).get("valid")
         and row.get("position") in position_scores
     ]
-    score = _round_without_negative_zero(mean(scores)) if scores else None
+    scores = [
+        row["emotion_score"]
+        for window in windows
+        if (row := metric.get("windows", {}).get(str(window), {})).get("emotion_score") is not None
+    ]
+    # Partial periods would silently change the meaning and weights of the indicator.
+    score = round(mean(scores), 4) if scores and len(scores) == len(windows) else None
     return {
         **metric,
         "emotion_score": score,
         "emotion_label": _emotion_label(score, thresholds),
-        "valid_window_count": len(scores),
+        "valid_window_count": len(breadth_scores),
+        "valid_score_window_count": len(scores),
+        "score_reason": None if score is not None else "均线周期或历史波动基线不完整",
+        "breadth_score": round(mean(breadth_scores), 4) if breadth_scores else None,
     }
 
 
@@ -241,7 +334,8 @@ def aggregate_sentiment_group(
     ]
     window_rows: dict[str, dict[str, Any]] = {}
     net_values: list[float] = []
-    emotion_values: list[float] = []
+    breadth_values: list[float] = []
+    scored = [item for item in available if item.get("emotion_score") is not None]
     for window in windows:
         states = [
             item["windows"][str(window)]
@@ -255,13 +349,15 @@ def aggregate_sentiment_group(
         crossed_above_count = sum(bool(item["crossed_above"]) for item in states)
         crossed_below_count = sum(bool(item["crossed_below"]) for item in states)
         net_breadth = (above_count - below_count) / valid_count * 100 if valid_count else None
-        emotion_score = (
+        breadth_score = (
             (above_count + equal_count * 0.5) / valid_count * 100 if valid_count else None
         )
+        continuous_scores = [item["windows"][str(window)]["emotion_score"] for item in scored]
+        emotion_score = mean(continuous_scores) if continuous_scores else None
         if net_breadth is not None:
             net_values.append(net_breadth)
-        if emotion_score is not None:
-            emotion_values.append(emotion_score)
+        if breadth_score is not None:
+            breadth_values.append(breadth_score)
         window_rows[str(window)] = {
             "valid_count": valid_count,
             "above_count": above_count,
@@ -277,9 +373,11 @@ def aggregate_sentiment_group(
             "emotion_score": (
                 _round_without_negative_zero(emotion_score) if emotion_score is not None else None
             ),
+            "scored_member_count": len(scored),
+            "breadth_score": round(breadth_score, 4) if breadth_score is not None else None,
         }
     legacy_score = _round_without_negative_zero(mean(net_values)) if net_values else None
-    emotion_score = _round_without_negative_zero(mean(emotion_values)) if emotion_values else None
+    emotion_score = round(mean(item["emotion_score"] for item in scored), 4) if scored else None
     resolved_emotion_thresholds = emotion_thresholds or {
         "strong_at": 70,
         "positive_at": 57.5,
@@ -292,6 +390,10 @@ def aggregate_sentiment_group(
         "scope": scope,
         "configured_member_count": len(normalized),
         "available_member_count": len(available),
+        "scored_member_count": len(scored),
+        "unscored_symbols": [
+            item["symbol"] for item in available if item.get("emotion_score") is None
+        ],
         "unavailable_symbols": [
             symbol for symbol in normalized if symbol not in metrics or metrics[symbol].get("error")
         ],
@@ -309,6 +411,8 @@ def aggregate_sentiment_group(
         "legacy_label": _sentiment_label(legacy_score, thresholds),
         "emotion_score": emotion_score,
         "emotion_label": _emotion_label(emotion_score, resolved_emotion_thresholds),
+        "breadth_score": round(mean(breadth_values), 4) if breadth_values else None,
+        "score_model": SCORE_MODEL,
         "label": _emotion_label(emotion_score, resolved_emotion_thresholds),
         "windows": window_rows,
     }
@@ -327,6 +431,7 @@ def _history_point(group: dict[str, Any], session_date: str) -> dict[str, Any]:
         "score": group.get("emotion_score"),
         "label": group.get("emotion_label"),
         "available_member_count": group.get("available_member_count", 0),
+        "scored_member_count": group.get("scored_member_count", 0),
         "configured_member_count": group.get("configured_member_count", 0),
     }
 
@@ -343,6 +448,14 @@ def build_daily_sentiment(
     windows = sorted(
         {int(value) for value in settings.get("windows", [5, 10, 20, 30]) if int(value) > 1}
     )
+    if not windows:
+        raise ValueError("情绪指标至少需要一个有效均线周期")
+    score_settings = settings.get("continuous_score", {})
+    volatility_window = int(score_settings.get("volatility_window", DEFAULT_VOLATILITY_WINDOW))
+    volatility_floor_pct = float(
+        score_settings.get("volatility_floor_pct", DEFAULT_VOLATILITY_FLOOR_PCT)
+    )
+    _validate_score_settings(volatility_window, volatility_floor_pct)
     thresholds = settings.get("score_thresholds", {})
     emotion_thresholds = _emotion_thresholds(settings)
     normalized_frames = {normalize_cn_symbol(symbol): frame for symbol, frame in frames.items()}
@@ -360,6 +473,8 @@ def build_daily_sentiment(
                 name=asset_name(symbol),
                 as_of_date=as_of_date,
                 windows=windows,
+                volatility_window=volatility_window,
+                volatility_floor_pct=volatility_floor_pct,
             ),
             windows=windows,
             thresholds=emotion_thresholds,
@@ -465,6 +580,8 @@ def build_daily_sentiment(
             as_of_date=as_of_date,
             session_dates=history_dates,
             windows=windows,
+            volatility_window=volatility_window,
+            volatility_floor_pct=volatility_floor_pct,
         )
         for session_date, metric in series.items():
             metrics_by_date[session_date][symbol] = _with_asset_emotion_score(
@@ -513,7 +630,10 @@ def build_daily_sentiment(
                     "date": session_date,
                     "score": metric.get("emotion_score") if metric else None,
                     "label": metric.get("emotion_label") if metric else "无数据",
-                    "available_member_count": 1 if metric else 0,
+                    "available_member_count": 1 if metric and not metric.get("error") else 0,
+                    "scored_member_count": (
+                        1 if metric and metric.get("emotion_score") is not None else 0
+                    ),
                     "configured_member_count": 1,
                 }
             )
@@ -537,6 +657,9 @@ def build_daily_sentiment(
         if sector.enabled
     ]
     history = {
+        "score_model": SCORE_MODEL,
+        "score_range": [1, 100],
+        "score_neutral": 50,
         "requested_sessions": history_session_limit,
         "session_count": len(history_dates),
         "dates": history_dates,
@@ -559,6 +682,15 @@ def build_daily_sentiment(
     }
     return {
         "enabled": True,
+        "score_model": SCORE_MODEL,
+        "score_range": [1, 100],
+        "score_neutral": 50,
+        "score_parameters": {
+            "volatility_window": volatility_window,
+            "volatility_floor_pct": volatility_floor_pct,
+            "volatility_ddof": 0,
+            "volatility_lag_sessions": 1,
+        },
         "as_of_date": effective_as_of,
         "requested_cutoff": as_of_date.isoformat(),
         "windows": windows,
@@ -567,8 +699,11 @@ def build_daily_sentiment(
             "计入上方/下方，上穿/下破要求相对前一交易日发生方向切换"
         ),
         "score_methodology": (
-            "0–100情绪分：每条均线上方/持平/下方分别计100/50/0分，"
-            "MA5/10/20/30等权平均；板块先按成员占比计算每条均线得分"
+            f"1–100连续情绪分（{SCORE_MODEL}）："
+            f"z=(收盘/MA-1)/(max(此前{volatility_window}日收益率标准差,"
+            f"{volatility_floor_pct:g}%)×√周期)，u=2/π×atan(z)；"
+            "z≥0时为50+50u，否则50+49u；50为中性，"
+            "各均线周期等权，再对完整可评分成员等权；缺失记无数据"
         ),
         "legacy_score_methodology": (
             "兼容字段score/net_breadth_score仍为各周期净广度等权平均，范围-100到+100"
